@@ -1,9 +1,8 @@
-using System.Numerics;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Classes;
-using KamiToolKit.Enums;
-using KamiToolKit.Nodes;
-using StatusTimers.Nodes.FunctionalNodes.Gauge;
+using KamiToolKit.Core.Enums;
+using KamiToolKit.UI.Nodes;
+using KamiToolKit.UI.Nodes.Parts;
+using System.Numerics;
 
 namespace StatusTimers.Nodes.FunctionalNodes.Gauge;
 
@@ -12,6 +11,7 @@ public unsafe class ProgressBarPartyListHpNode : ComponentGaugeProgressNode
     private const string TexturePath = "ui/uld/PartyList_GaugeHP.tex";
     private const float NativeWidth = 96.0f;
     private const float NativeStripHeight = 16.0f;
+    private const float TrackCapWidth = 10.0f;
     private const float FillOriginX = 5.0f;
     private const float BackdropOriginX = 6.0f;
     private const DrawFlags GaugeDrawFlags = (DrawFlags)0x8;
@@ -22,15 +22,16 @@ public unsafe class ProgressBarPartyListHpNode : ComponentGaugeProgressNode
     private const NodeFlags TransitionNodeFlags =
         NodeFlags.AnchorTop | NodeFlags.AnchorLeft | NodeFlags.Enabled | NodeFlags.EmitsEvents;
 
-    public ProgressBarPartyListHpNode()
+    public ProgressBarPartyListHpNode(bool preserveEnds = false)
     {
         BackgroundColorMode = GaugeColorMode.Additive;
         DefaultColorMode = GaugeColorMode.Multiply;
+        var parts = CreateParts();
 
         BackdropImageNode = new ImageNode
         {
             NodeId = 12,
-            NodeFlags = BackdropNodeFlags,
+            NodeFlags = preserveEnds ? BackdropNodeFlags & ~NodeFlags.Visible : BackdropNodeFlags,
             DrawFlags = GaugeDrawFlags,
             PartId = 0,
             Position = Vector2.Zero,
@@ -39,7 +40,7 @@ public unsafe class ProgressBarPartyListHpNode : ComponentGaugeProgressNode
             WrapMode = WrapMode.Stretch,
             ImageNodeFlags = 0,
         };
-        BackdropImageNode.AddPart(CreateParts());
+        BackdropImageNode.AddPart(parts);
         BackdropImageNode.Node->PartsList->Id = 1;
 
         MainFillNode = new NineGridNode
@@ -54,13 +55,13 @@ public unsafe class ProgressBarPartyListHpNode : ComponentGaugeProgressNode
             LeftOffset = 6,
             RightOffset = 6,
             PartsRenderType = 240,
-            Parts = CreateParts(),
+            Parts = parts,
         };
         MainFillNode.Node->PartsList->Id = 1;
 
         IncreaseFillNode = new NineGridNode
         {
-            Parts = CreateParts(),
+            Parts = parts,
             NodeId = 9,
             NodeFlags = TransitionNodeFlags,
             DrawFlags = TransitionDrawFlags,
@@ -75,7 +76,7 @@ public unsafe class ProgressBarPartyListHpNode : ComponentGaugeProgressNode
         };
         DecreaseFillNode = new NineGridNode
         {
-            Parts = CreateParts(),
+            Parts = parts,
             NodeId = 10,
             NodeFlags = TransitionNodeFlags,
             DrawFlags = TransitionDrawFlags,
@@ -91,7 +92,12 @@ public unsafe class ProgressBarPartyListHpNode : ComponentGaugeProgressNode
         IncreaseFillNode.Node->PartsList->Id = 1;
         DecreaseFillNode.Node->PartsList->Id = 1;
 
-        InitializeGauge(new Vector2(NativeWidth, NativeStripHeight));
+        if (preserveEnds) {
+            StaticBackdropNode = CreateSlicedLayer(13, parts[0], TrackCapWidth, GaugeDrawFlags, FillNodeFlags);
+        }
+
+        InitializeGauge(new Vector2(NativeWidth, NativeStripHeight),
+            minimumLayoutWidth: preserveEnds ? TrackCapWidth * 2 : 0);
     }
 
     private static Part[] CreateParts()

@@ -1,9 +1,9 @@
-using System;
-using System.Collections.Generic;
-using System.Numerics;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using StatusTimers.Enums;
 using StatusTimers.Helpers;
+using System;
+using System.Collections.Generic;
+using System.Numerics;
 using static StatusTimers.Config.StatusTimerOverlayConfig;
 
 namespace StatusTimers.Config;

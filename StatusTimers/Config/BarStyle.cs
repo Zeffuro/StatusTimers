@@ -1,7 +1,7 @@
-using System;
-using System.Numerics;
 using Newtonsoft.Json;
 using StatusTimers.Enums;
+using System;
+using System.Numerics;
 
 namespace StatusTimers.Config;
 
@@ -93,13 +93,43 @@ public class BarStyle
         }
     }
 
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public ProgressBarSizing Sizing {
+        get;
+        set {
+            if (field == value) {
+                return;
+            }
+
+            field = value;
+            _isDirty = true;
+            Changed?.Invoke();
+        }
+    }
+
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public bool FillRightToLeft {
+        get;
+        set {
+            if (field == value) {
+                return;
+            }
+
+            field = value;
+            _isDirty = true;
+            Changed?.Invoke();
+        }
+    }
+
     public BarStyle Clone() => new() {
         ProgressColor = ProgressColor,
         BackgroundColor = BackgroundColor,
         BorderColor = BorderColor,
         BorderVisible = BorderVisible,
         BarType = BarType,
-        ColorTreatment = ColorTreatment
+        ColorTreatment = ColorTreatment,
+        Sizing = Sizing,
+        FillRightToLeft = FillRightToLeft
     };
 
     public void CopyMissingFrom(BarStyle defaults) {

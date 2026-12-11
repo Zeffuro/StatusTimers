@@ -1,4 +1,4 @@
-using KamiToolKit.Nodes;
+using KamiToolKit.UI.Nodes;
 using Newtonsoft.Json;
 using StatusTimers.Config;
 using StatusTimers.Enums;
@@ -15,14 +15,6 @@ public class Util
     public static string SerializeUIntSet(HashSet<uint> set)
         => string.Join(",", set.OrderBy(x => x));
 
-    public static HashSet<uint> DeserializeUIntSet(string data)
-        => data
-            .Split([','], StringSplitOptions.RemoveEmptyEntries)
-            .Select(s => uint.TryParse(s, out var val) ? val : (uint?)null)
-            .Where(v => v.HasValue)
-            .Select(v => v!.Value)
-            .ToHashSet();
-
     public static string CompressToBase64(string str)
     {
         var compressed = Dalamud.Utility.Util.CompressString(str);
@@ -37,19 +29,6 @@ public class Util
 
     public static string SerializeFilterList(HashSet<uint> filterList)
         => CompressToBase64(SerializeUIntSet(filterList));
-
-    public static HashSet<uint> DeserializeFilterList(string input)
-    {
-        try
-        {
-            var decompressed = DecompressFromBase64(input);
-            return DeserializeUIntSet(decompressed);
-        }
-        catch
-        {
-            return new HashSet<uint>();
-        }
-    }
 
     public static TKey? FindKeyByValue<TKey, TValue>(Dictionary<TKey, TValue> dict, TValue value)
         where TKey : struct {

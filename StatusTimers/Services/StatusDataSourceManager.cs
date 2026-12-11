@@ -1,3 +1,4 @@
+using Dalamud.Game.ClientState.Conditions;
 using StatusTimers.Config;
 using StatusTimers.Enums;
 using StatusTimers.Interfaces;
@@ -5,7 +6,6 @@ using StatusTimers.Models;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Dalamud.Game.ClientState.Conditions;
 
 namespace StatusTimers.Services;
 
@@ -14,8 +14,7 @@ public class StatusDataSourceManager<TKey>(
     NodeKind nodeKind,
     Func<bool> getIsPreviewEnabled,
     Func<bool> getShowPermaIcons,
-    Func<int> getMaxStatuses,
-    Func<int> getItemsPerLine) {
+    Func<int> getMaxStatuses) {
     private readonly Random _rand = new();
     private readonly StatusCategory? _statusCategoryFilter = realStatusSource.StatusCategoryFilter;
 
@@ -36,8 +35,7 @@ public class StatusDataSourceManager<TKey>(
         new(3871, 212661, "High Thunder", 30, StatusCategory.Debuff)
     ];
 
-    private List<StatusInfo> _dummyActiveStatuses = new();
-    private readonly Dictionary<StatusKey, ulong> _dummyGameObjectIdMap = new();
+    private readonly List<StatusInfo> _dummyActiveStatuses = new();
     private DateTime _lastDummyUpdateTime;
 
     public List<StatusInfo> FetchAndProcessStatuses(StatusTimerOverlayConfig overlayConfig) {
@@ -91,33 +89,26 @@ public class StatusDataSourceManager<TKey>(
     }
 
     private void UpdateDummyStatusTimers() {
-        TimeSpan elapsed = DateTime.Now - _lastDummyUpdateTime;
-        _lastDummyUpdateTime = DateTime.Now;
+        var now = DateTime.Now;
+        TimeSpan elapsed = now - _lastDummyUpdateTime;
+        _lastDummyUpdateTime = now;
         float deltaSeconds = (float)elapsed.TotalSeconds;
 
-        List<StatusInfo> updatedList = new();
-
-        foreach (StatusInfo status in _dummyActiveStatuses) {
+        for (var index = 0; index < _dummyActiveStatuses.Count; index++) {
+            var status = _dummyActiveStatuses[index];
             if (status.IsPermanent) {
-                updatedList.Add(status);
                 continue;
             }
 
             float newRemaining = status.RemainingSeconds - deltaSeconds;
             if (newRemaining <= 0) {
-                updatedList.Add(CreateNewDummyStatus());
+                _dummyActiveStatuses[index] = CreateNewDummyStatus();
             }
             else {
-                updatedList.Add(new StatusInfo(
-                    status.Id, status.IconId, status.Name,
-                    status.Description, newRemaining, status.MaxSeconds, status.GameObjectId,
-                    status.SourceObjectId, status.SelfInflicted, status.Stacks, status.PartyPriority,
-                    status.IsPermanent, status.ActorName, status.EnemyLetter, status.StatusType
-                ));
+                status.RemainingSeconds = newRemaining;
             }
         }
 
-        _dummyActiveStatuses = updatedList;
     }
 
 
@@ -153,7 +144,6 @@ public class StatusDataSourceManager<TKey>(
             }
             else {
                 selectedTemplate = _multiDotDummyTemplates[_rand.Next(0, _multiDotDummyTemplates.Count)];
-                int numDummyActors = getMaxStatuses() / getItemsPerLine();
                 gameObjectIdToUse = baseActorId + (ulong)_rand.Next(0, Math.Max(1, 30));
                 actorName = $"Enemy {gameObjectIdToUse - baseActorId}";
                 enemyLetter = (char)('' + (int)(gameObjectIdToUse - baseActorId));

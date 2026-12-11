@@ -1,5 +1,5 @@
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Classes;
+using KamiToolKit.UI;
 using System.Numerics;
 
 namespace StatusTimers.Helpers;
@@ -17,7 +17,6 @@ public static class TextStyles {
     }
 
     public static class OptionLabel {
-        public const int Height = 20;
         public static readonly Vector4 TextColor = ColorHelper.GetColor(8);
     }
 }

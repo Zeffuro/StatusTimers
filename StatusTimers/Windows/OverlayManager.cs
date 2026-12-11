@@ -29,12 +29,14 @@ public class OverlayManager : IAsyncDisposable {
     private StatusTimerOverlayNode<StatusKey>? _playerDebuffsOverlay;
     private StatusNodeActionService? _statusActionService;
     private ColorPickerAddon? _colorPickerAddon;
+    private AlignmentPickerAddon? _alignmentPickerAddon;
 
     public StatusTimerOverlayNode<StatusKey>? PlayerCombinedOverlayInstance => _playerCombinedOverlay;
     public StatusTimerOverlayNode<StatusKey>? EnemyMultiDoTOverlayInstance => _enemyMultiDoTOverlay;
     public StatusTimerOverlayNode<StatusKey>? PlayerBuffsOverlayInstance => _playerBuffsOverlay;
     public StatusTimerOverlayNode<StatusKey>? PlayerDebuffsOverlayInstance => _playerDebuffsOverlay;
     public ColorPickerAddon? ColorPickerInstance => _colorPickerAddon;
+    internal AlignmentPickerAddon? AlignmentPickerInstance => _alignmentPickerAddon;
 
     public async ValueTask DisposeAsync() {
         if (_isDisposed) {
@@ -54,25 +56,34 @@ public class OverlayManager : IAsyncDisposable {
         _colorPickerAddon = new ColorPickerAddon {
             InternalName = "StatusTimerColorPicker",
             Title = "Pick a color",
-            Size = new Vector2(400, 540)
+            Size = new Vector2(400, 446)
+        };
+        _alignmentPickerAddon = new AlignmentPickerAddon {
+            InternalName = "StatusTimerAlignment",
+            Title = "Alignment",
+            Size = new Vector2(280, 200),
+            RememberClosePosition = false
         };
 
         _configurationWindow = new ConfigurationWindow(this) {
             InternalName = "StatusTimersConfiguration",
             Title = "StatusTimers Configuration",
-            Size = new Vector2(640, 512)
+            Size = new Vector2(800, 600)
         };
     }
 
     private async ValueTask DetachAndDisposeAllAsync() {
         var colorPickerAddon = _colorPickerAddon;
+        var alignmentPickerAddon = _alignmentPickerAddon;
         var configurationWindow = _configurationWindow;
 
         _colorPickerAddon = null;
+        _alignmentPickerAddon = null;
         _configurationWindow = null;
 
         await GlobalServices.Framework.RunSafely(() => {
             colorPickerAddon?.CloseSilently();
+            alignmentPickerAddon?.Cancel();
 
             if (_playerCombinedOverlay != null) {
                 GlobalServices.OverlayController.RemoveNode(_playerCombinedOverlay);
@@ -98,7 +109,8 @@ public class OverlayManager : IAsyncDisposable {
 
         await Task.WhenAll(
             DisposeAddonAsync(configurationWindow).AsTask(),
-            DisposeAddonAsync(colorPickerAddon).AsTask());
+            DisposeAddonAsync(colorPickerAddon).AsTask(),
+            DisposeAddonAsync(alignmentPickerAddon).AsTask());
     }
 
     private static async ValueTask DisposeAddonAsync(IAsyncDisposable? addon) {
@@ -128,8 +140,7 @@ public class OverlayManager : IAsyncDisposable {
             var dataSource = new StatusDataSourceManager<StatusKey>(source, kind,
                 () => overlay.IsPreviewEnabled,
                 () => overlay.OverlayConfig.ShowPermaIcons,
-                () => overlay.OverlayConfig.MaxStatuses,
-                () => overlay.OverlayConfig.ItemsPerLine);
+                () => overlay.OverlayConfig.MaxStatuses);
             overlay.SetStatusProvider(() => dataSource.FetchAndProcessStatuses(overlay.OverlayConfig));
             overlay.SetNodeActionHandler(_statusActionService.Handle);
             overlay.OverlayConfig.OnPropertyChanged += OnOverlayConfigChanged;
@@ -148,8 +159,8 @@ public class OverlayManager : IAsyncDisposable {
                 return;
             }
 
-            CloseColorPicker();
-            _configurationWindow?.Toggle();
+            CloseEditors();
+            _configurationWindow?.ToggleWindow();
         });
     }
 
@@ -163,13 +174,14 @@ public class OverlayManager : IAsyncDisposable {
                 return;
             }
 
-            CloseColorPicker();
+            CloseEditors();
             _configurationWindow?.Open();
         });
     }
 
-    internal void CloseColorPicker() {
+    internal void CloseEditors() {
         _colorPickerAddon?.CloseSilently();
+        _alignmentPickerAddon?.Cancel();
     }
 
     public StatusTimerOverlayNode<StatusKey>? GetOverlay(NodeKind kind) => kind switch {
@@ -193,7 +205,7 @@ public class OverlayManager : IAsyncDisposable {
         var current = Enum.GetValues<NodeKind>().ToDictionary(kind => kind,
             kind => (Overlay: GetOverlay(kind)!, Config: GetOverlay(kind)!.OverlayConfig,
                 Preview: GetOverlay(kind)!.IsPreviewEnabled, Locked: GetOverlay(kind)!.IsLocked));
-        CloseColorPicker();
+        _configurationWindow?.ClosePopups();
         try {
             foreach (var (kind, previous) in current) {
                 previous.Config.OnPropertyChanged -= OnOverlayConfigChanged;
@@ -214,7 +226,7 @@ public class OverlayManager : IAsyncDisposable {
         foreach (var previous in current.Values) {
             previous.Overlay.SaveConfiguration();
         }
-        _configurationWindow?.RequestRebuild(overlaysChanged: true);
+        _configurationWindow?.RequestRebuild();
     }
 
     private static void FitSetupToScreen(OverlaySetup setup) {

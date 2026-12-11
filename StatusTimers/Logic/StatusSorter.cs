@@ -2,7 +2,6 @@ using StatusTimers.Enums;
 using StatusTimers.Models;
 using StatusTimers.Windows;
 using System;
-using System.Collections.Generic;
 
 namespace StatusTimers.Logic;
 
@@ -44,22 +43,17 @@ public static class StatusSorter {
 
     private static int CompareByCriterion(StatusInfo a, StatusInfo b, SortCriterion criterion, SortOrder order)
     {
-        var selector = GetKeySelector(criterion);
-        var va = selector(a);
-        var vb = selector(b);
+        if (order != SortOrder.Ascending) {
+            (a, b) = (b, a);
+        }
 
-        int cmp = Comparer<object>.Default.Compare(va, vb);
-        return order == SortOrder.Ascending ? cmp : -cmp;
-    }
-
-    private static Func<StatusInfo, object?> GetKeySelector(SortCriterion criterion) {
-        return status => criterion switch {
-            SortCriterion.StatusType => status.StatusType,
-            SortCriterion.TimeRemaining => status.RemainingSeconds,
-            SortCriterion.OwnStatusFirst => status.SelfInflicted,
-            SortCriterion.PartyPriority => status.PartyPriority,
-            SortCriterion.EnemyLetter => status.EnemyLetter,
-            SortCriterion.PermaIcon => status.IsPermanent,
+        return criterion switch {
+            SortCriterion.StatusType => ((int)a.StatusType).CompareTo((int)b.StatusType),
+            SortCriterion.TimeRemaining => a.RemainingSeconds.CompareTo(b.RemainingSeconds),
+            SortCriterion.OwnStatusFirst => a.SelfInflicted.CompareTo(b.SelfInflicted),
+            SortCriterion.PartyPriority => a.PartyPriority.CompareTo(b.PartyPriority),
+            SortCriterion.EnemyLetter => Nullable.Compare(a.EnemyLetter, b.EnemyLetter),
+            SortCriterion.PermaIcon => a.IsPermanent.CompareTo(b.IsPermanent),
             _ => 0
         };
     }

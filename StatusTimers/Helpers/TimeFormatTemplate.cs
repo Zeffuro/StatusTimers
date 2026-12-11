@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
 
 namespace StatusTimers.Helpers;
 
@@ -30,7 +31,7 @@ public class TimeFormatTemplate
         int m = (totalSeconds / 60) % 60;
         int h = totalSeconds / 3600;
 
-        var result = new System.Text.StringBuilder();
+        var result = new StringBuilder();
         foreach (var token in _tokens) {
             result.Append(token.GetValue(h, m, s, ms, seconds));
         }

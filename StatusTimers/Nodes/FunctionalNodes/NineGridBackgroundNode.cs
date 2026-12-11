@@ -1,5 +1,5 @@
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Nodes.Simplified;
+using KamiToolKit.UI.Nodes.Simplified;
 using System.Numerics;
 
 namespace StatusTimers.Nodes.FunctionalNodes;

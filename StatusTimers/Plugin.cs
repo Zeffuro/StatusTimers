@@ -3,7 +3,7 @@ using Dalamud.IoC;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using KamiToolKit;
-using KamiToolKit.UiOverlay;
+using KamiToolKit.UI.Overlays.UiOverlay;
 using StatusTimers.Config;
 using StatusTimers.Extensions;
 using StatusTimers.Helpers;
@@ -70,7 +70,7 @@ public class Plugin : IAsyncDalamudPlugin {
             }
 
             await GlobalServices.Framework.RunSafely(() => GlobalServices.OverlayController?.Dispose());
-            await GlobalServices.Framework.RunSafely(KamiToolKitLibrary.Dispose);
+            await KamiToolKitLibrary.DisposeAsync();
         }
         finally {
             OverlayConfigRegistry.Clear();

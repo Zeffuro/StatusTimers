@@ -1,62 +1,91 @@
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Nodes;
-using Lumina.Excel.Sheets;
-using Action = System.Action;
+using KamiToolKit.Core.Enums;
+using KamiToolKit.Core.Interfaces;
+using KamiToolKit.UI.Nodes;
+using KamiToolKit.UI.Nodes.Components;
+using StatusTimers.Helpers;
+using System;
+using System.Globalization;
+using System.Numerics;
 
 namespace StatusTimers.Nodes.FunctionalNodes;
 
-public sealed class StatusFilterRowNode : HorizontalListNode {
-    private readonly IconImageNode _statusIconNode;
-    private readonly TextNode _statusIdTextNode;
-    private readonly TextNode _statusNameTextNode;
-    private readonly TextButtonNode _statusRemoveButtonNode;
+internal sealed record FilterStatus(uint Id, string Name, uint IconId) {
+    public string IdText { get; } = Id.ToString(CultureInfo.InvariantCulture);
+}
 
-    public required Action? OnRemove { get => _statusRemoveButtonNode.OnClick; set => _statusRemoveButtonNode.OnClick = value;}
+internal sealed class StatusFilterRowNode : ListItemNode<FilterStatus>, IListItemNode {
+    public static float ItemHeight => 32;
 
-    public StatusFilterRowNode(Status status) {
-        Status = status;
+    private const float NameX = 34;
+    private const float IdWidth = 48;
+    private const float ActionWidth = 24;
+    private const float Gap = 6;
 
-        _statusIconNode = new IconImageNode
-        {
-            Y = -4,
-            Size = new System.Numerics.Vector2(24, 32),
-            IsVisible = true,
-            IconId = status.Icon,
-            FitTexture = true
+    private readonly IconImageNode _icon;
+    private readonly TextNode _name;
+    private readonly TextNode _id;
+    private readonly CircleButtonNode _action;
+    private FilterStatus? _status;
+
+    public StatusFilterRowNode() {
+        DisableInteractions();
+
+        _icon = new IconImageNode {
+            Size = new Vector2(24, 28),
+            Position = new Vector2(3, 2),
+            FitTexture = true,
         };
+        _icon.AttachNode(this);
 
-        _statusIdTextNode = new TextNode
-        {
-            String = status.RowId.ToString() + " ",
-            IsVisible = true,
-            Height = 24,
-            Width = 50,
-            AlignmentType = AlignmentType.Right
+        _name = new TextNode {
+            X = NameX,
+            Height = ItemHeight,
+            FontSize = TextStyles.Defaults.FontSize,
+            TextFlags = TextStyles.Defaults.Flags | TextFlags.Ellipsis,
+            AlignmentType = AlignmentType.Left,
         };
+        _name.AttachNode(this);
 
-        _statusNameTextNode = new TextNode
-        {
-            String = status.Name,
-            IsVisible = true,
-            Height = 24,
-            Width = 220,
-            AlignmentType = AlignmentType.Left
+        _id = new TextNode {
+            Size = new Vector2(IdWidth, ItemHeight),
+            AlignmentType = AlignmentType.Right,
         };
+        _id.AttachNode(this);
 
-        _statusRemoveButtonNode = new TextButtonNode {
-            String = "-",
-            Width = 32,
-            Height = 28,
-            IsVisible = true
+        _action = new CircleButtonNode {
+            Size = new Vector2(ActionWidth),
+            Y = 4,
+            OnClick = () => OnStateChanged?.Invoke(this),
         };
-
-        AddNode([
-            _statusIconNode,
-            _statusIdTextNode,
-            _statusNameTextNode,
-            _statusRemoveButtonNode
-        ]);
+        _action.AttachNode(this);
     }
 
-    public Status Status { get; }
+    protected override void SetNodeData(FilterStatus status) {
+        if (ReferenceEquals(status, _status)) {
+            return;
+        }
+
+        if (_status == null) {
+            var remove = ReferenceData is true;
+            _action.Icon = remove ? CircleButtonIcon.CrossSmall : CircleButtonIcon.Add;
+            _action.TextTooltip = remove ? "Remove status" : "Add status";
+        }
+        _status = status;
+
+        _icon.IsVisible = status.IconId != 0;
+        if (status.IconId != 0) {
+            _icon.IconId = status.IconId;
+        }
+
+        _name.String = status.Name;
+        _id.String = status.IdText;
+    }
+
+    protected override void OnSizeChanged() {
+        base.OnSizeChanged();
+        _action.X = Math.Max(NameX, Width - ActionWidth - 2);
+        _id.X = Math.Max(NameX, _action.X - IdWidth - Gap);
+        _name.Width = Math.Max(0, _id.X - NameX - Gap);
+    }
 }

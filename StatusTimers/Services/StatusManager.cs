@@ -108,7 +108,7 @@ public static class StatusManager {
         return HostileStatusBuffer;
     }
 
-    private static unsafe StatusInfo? TransformStatus(
+    private static StatusInfo? TransformStatus(
         ref Status status,
         ulong objectId,
         StatusTimerOverlayConfig? config,

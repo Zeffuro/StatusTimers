@@ -1,110 +1,60 @@
-using KamiToolKit.BaseTypes;
-using KamiToolKit.Nodes;
+using KamiToolKit.Core.Enums;
+using KamiToolKit.Core.Interfaces;
+using KamiToolKit.UI.Nodes.Layout;
+using StatusTimers.Config;
+using StatusTimers.Enums;
 using System;
-using System.Linq;
+using System.Collections.Generic;
+using System.Numerics;
 
-namespace StatusTimers.Nodes.LayoutNodes
-{
-    public enum FlexGrowDirection
-    {
-        DownRight,
-        DownLeft,
-        UpRight,
-        UpLeft
-    }
+namespace StatusTimers.Nodes.LayoutNodes;
 
-    public class HybridDirectionalFlexNode<T> : LayoutListNode where T : NodeBase
-    {
+internal sealed class HybridDirectionalFlexNode : LayoutNode {
+    private GrowDirection _growDirection;
+    private int _itemsPerLine = 1;
+    private bool _fillRowsFirst = true;
+    private float _horizontalPadding;
+    private float _verticalPadding;
 
-        public FlexGrowDirection GrowDirection { get;
-            set {
-                field = value;
-                RecalculateLayout();
-            }
-        } = FlexGrowDirection.DownRight;
+    public void ApplySettings(StatusTimerOverlayConfig config, Vector2 size) {
+        _growDirection = config.GrowDirection;
+        _itemsPerLine = Math.Max(1, config.ItemsPerLine);
+        _fillRowsFirst = config.FillRowsFirst;
+        _horizontalPadding = config.StatusHorizontalPadding;
+        _verticalPadding = config.StatusVerticalPadding;
 
-        public int ItemsPerLine {
-            get;
-            set {
-                field = value;
-                RecalculateLayout();
-            }
-        } = 1;
-
-        public bool FillRowsFirst {
-            get;
-            set {
-                field = value;
-                RecalculateLayout();
-            }
-        } = true;
-
-        public float HorizontalPadding {
-            get;
-            set {
-                field = value;
-                RecalculateLayout();
-            }
-        } = 1;
-
-        public float VerticalPadding {
-            get;
-            set {
-                field = value;
-                RecalculateLayout();
-            }
-        } = 1;
-
-        protected override void OnRecalculateLayout()
-        {
-            var visibleNodes = NodeList.Where(node => node.IsVisible).ToList();
-            if (visibleNodes.Count == 0) {
-                return;
-            }
-
-            int itemsPerLine = Math.Max(1, ItemsPerLine);
-
-            float nodeWidth = visibleNodes.First().Width;
-            float nodeHeight = visibleNodes.First().Height;
-
-            bool alignRight = GrowDirection is FlexGrowDirection.DownLeft or FlexGrowDirection.UpLeft;
-            bool alignBottom = GrowDirection is FlexGrowDirection.UpRight or FlexGrowDirection.UpLeft;
-
-            float startX = alignRight ? Width : 0f;
-            float startY = alignBottom ? Height : 0f;
-
-            int idx = 0;
-            foreach (var node in visibleNodes)
-            {
-                int row, col;
-                if (FillRowsFirst)
-                {
-                    row = idx / itemsPerLine;
-                    col = idx % itemsPerLine;
-                }
-                else
-                {
-                    col = idx / itemsPerLine;
-                    row = idx % itemsPerLine;
-                }
-
-                float x = alignRight
-                    ? startX - (col + 1) * nodeWidth - col * HorizontalPadding
-                    : startX + col * (nodeWidth + HorizontalPadding);
-
-                float y = alignBottom
-                    ? startY - (row + 1) * nodeHeight - row * VerticalPadding
-                    : startY + row * (nodeHeight + VerticalPadding);
-
-                node.X = x;
-                node.Y = y;
-                AdjustNode(node);
-                idx++;
-            }
+        var sizeChanged = Size != size;
+        if (sizeChanged) {
+            Size = size;
         }
-
-        protected override void OnRecalculateNavigation()
-        {
+        if (!sizeChanged || size.X <= 0 || size.Y <= 0) {
+            UpdateLayout();
         }
     }
+
+    protected override void OnUpdateLayout() {
+        var alignRight = _growDirection is GrowDirection.DownLeft or GrowDirection.UpLeft;
+        var alignBottom = _growDirection is GrowDirection.UpRight or GrowDirection.UpLeft;
+        var index = 0;
+        foreach (var node in NodeList) {
+            if (!node.IsVisible) {
+                continue;
+            }
+
+            var line = index / _itemsPerLine;
+            var slot = index % _itemsPerLine;
+            var column = _fillRowsFirst ? slot : line;
+            var row = _fillRowsFirst ? line : slot;
+            var x = column * (node.Width + _horizontalPadding);
+            var y = row * (node.Height + _verticalPadding);
+            node.Position = new Vector2(
+                alignRight ? Width - node.Width - x : x,
+                alignBottom ? Height - node.Height - y : y);
+            index++;
+        }
+    }
+
+    protected override void OnNavigationUpdate() { }
+
+    protected override IEnumerable<INavigationTarget> GetNavigationTargets(NavigationEdge edge) => [];
 }

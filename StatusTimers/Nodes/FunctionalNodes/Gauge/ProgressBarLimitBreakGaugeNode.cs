@@ -1,9 +1,8 @@
-using System.Numerics;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Classes;
-using KamiToolKit.Enums;
-using KamiToolKit.Nodes;
-using StatusTimers.Nodes.FunctionalNodes.Gauge;
+using KamiToolKit.Core.Enums;
+using KamiToolKit.UI.Nodes;
+using KamiToolKit.UI.Nodes.Parts;
+using System.Numerics;
 
 namespace StatusTimers.Nodes.FunctionalNodes.Gauge;
 
@@ -12,20 +11,23 @@ public unsafe class ProgressBarLimitBreakGaugeNode : ComponentGaugeProgressNode
     private const string TexturePath = "ui/uld/LimitBreak.tex";
     private const float NativeWidth = 164.0f;
     private const float NativeHeight = 20.0f;
+    private const float FrameCapWidth = 35.0f;
+    private const float TrackCapWidth = 20.0f;
     private const DrawFlags GaugeDrawFlags = (DrawFlags)0x8;
     private const NodeFlags VisibleGaugeNodeFlags =
         NodeFlags.AnchorTop | NodeFlags.AnchorLeft | NodeFlags.Visible | NodeFlags.Enabled | NodeFlags.EmitsEvents;
 
-    public ProgressBarLimitBreakGaugeNode()
+    public ProgressBarLimitBreakGaugeNode(bool preserveEnds = false)
     {
         BackgroundColorMode = GaugeColorMode.Additive;
         DefaultColorMode = GaugeColorMode.BrightAdditive;
         NativeColorMode = GaugeColorMode.BrightAdditive;
+        var parts = CreateParts();
 
         BackdropImageNode = new ImageNode
         {
             NodeId = 12,
-            NodeFlags = VisibleGaugeNodeFlags,
+            NodeFlags = preserveEnds ? VisibleGaugeNodeFlags & ~NodeFlags.Visible : VisibleGaugeNodeFlags,
             DrawFlags = GaugeDrawFlags,
             PartId = 0,
             Position = Vector2.Zero,
@@ -34,7 +36,7 @@ public unsafe class ProgressBarLimitBreakGaugeNode : ComponentGaugeProgressNode
             WrapMode = WrapMode.Stretch,
             ImageNodeFlags = 0,
         };
-        BackdropImageNode.AddPart(CreateParts());
+        BackdropImageNode.AddPart(parts);
         BackdropImageNode.Node->PartsList->Id = 1;
 
         StaticBackdropNode = new NineGridNode
@@ -46,7 +48,9 @@ public unsafe class ProgressBarLimitBreakGaugeNode : ComponentGaugeProgressNode
             Position = new Vector2(0.0f, 3.0f),
             Size = new Vector2(NativeWidth, 12.0f),
             Origin = Vector2.Zero,
-            Parts = CreateParts(),
+            LeftOffset = preserveEnds ? TrackCapWidth : 0,
+            RightOffset = preserveEnds ? TrackCapWidth : 0,
+            Parts = parts,
         };
         StaticBackdropNode.Node->PartsList->Id = 1;
 
@@ -62,27 +66,35 @@ public unsafe class ProgressBarLimitBreakGaugeNode : ComponentGaugeProgressNode
             LeftOffset = 18.0f,
             RightOffset = 18.0f,
             PartsRenderType = 240,
-            Parts = CreateParts(),
+            Parts = parts,
         };
         MainFillNode.Node->PartsList->Id = 1;
 
-        BorderImageNode = new ImageNode
-        {
-            NodeId = 14,
-            NodeFlags = VisibleGaugeNodeFlags,
-            DrawFlags = GaugeDrawFlags,
-            PartId = 0,
-            Position = Vector2.Zero,
-            Size = new Vector2(NativeWidth, NativeHeight),
-            Origin = Vector2.Zero,
-            WrapMode = WrapMode.Stretch,
-            ImageNodeFlags = 0,
-            Color = new Vector4(1.0f, 1.0f, 1.0f, 0.32f),
-        };
-        BorderImageNode.AddPart(CreateParts());
-        BorderImageNode.Node->PartsList->Id = 1;
+        var overlayColor = new Vector4(1.0f, 1.0f, 1.0f, 0.32f);
+        if (preserveEnds) {
+            FrameUnderlayNode = CreateSlicedLayer(15, parts[0], FrameCapWidth, GaugeDrawFlags, VisibleGaugeNodeFlags);
+            BorderNode = CreateSlicedLayer(14, parts[0], FrameCapWidth, GaugeDrawFlags, VisibleGaugeNodeFlags);
+            BorderNode.Color = overlayColor;
+        }
+        else {
+            BorderImageNode = new ImageNode
+            {
+                NodeId = 14,
+                NodeFlags = VisibleGaugeNodeFlags,
+                DrawFlags = GaugeDrawFlags,
+                PartId = 0,
+                Position = Vector2.Zero,
+                Size = new Vector2(NativeWidth, NativeHeight),
+                Origin = Vector2.Zero,
+                WrapMode = WrapMode.Stretch,
+                ImageNodeFlags = 0,
+                Color = overlayColor,
+            };
+            BorderImageNode.AddPart(parts);
+            BorderImageNode.Node->PartsList->Id = 1;
+        }
 
-        InitializeGauge(new Vector2(NativeWidth, NativeHeight));
+        InitializeGauge(new Vector2(NativeWidth, NativeHeight), minimumLayoutWidth: preserveEnds ? FrameCapWidth * 2 : 0);
     }
 
     private static Part[] CreateParts()

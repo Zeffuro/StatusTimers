@@ -1,6 +1,6 @@
+using FFXIVClientStructs.FFXIV.Client.Game;
 using StatusTimers.Enums;
 using System.Linq;
-using FFXIVClientStructs.FFXIV.Client.Game;
 using GlobalServices = StatusTimers.Services.Services;
 
 namespace StatusTimers.Logic;
