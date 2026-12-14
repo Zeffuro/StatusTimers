@@ -3,8 +3,9 @@ using Dalamud.IoC;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using KamiToolKit;
-using KamiToolKit.UiOverlay;
+using KamiToolKit.UI.Overlays.UiOverlay;
 using StatusTimers.Config;
+using StatusTimers.Enums;
 using StatusTimers.Extensions;
 using StatusTimers.Helpers;
 using StatusTimers.Services;
@@ -32,9 +33,8 @@ public class Plugin : IAsyncDalamudPlugin {
 
         await KamiToolKitLibrary.InitializeAsync(PluginInterface);
 
-        await GlobalServices.Framework.RunSafelyWithTimeout(() => {
-            GlobalServices.OverlayController = new OverlayController();
-        }, cancellationToken, FrameworkStartupTimeout);
+        GlobalServices.OverlayController = new OverlayController();
+        await GlobalServices.OverlayController.EnableAsync();
 
         OverlayManager = new OverlayManager();
 
@@ -44,21 +44,24 @@ public class Plugin : IAsyncDalamudPlugin {
         GlobalServices.PluginInterface.UiBuilder.OpenConfigUi += OverlayManager.ToggleConfig;
 
         GlobalServices.CommandManager.AddHandler(CommandName, new CommandInfo(OnCommand) {
-            HelpMessage = "Open the main window"
+            HelpMessage = "Open settings. Use setup for a new profile or toggleall to show or hide overlays."
         });
 
-        if (GlobalServices.ClientState.IsLoggedIn) {
-            await GlobalServices.Framework.RunSafelyWithTimeout(OnLogin, cancellationToken, FrameworkStartupTimeout);
-        }
-
-        GlobalServices.Framework.Update += OnFrameworkUpdate;
-        GlobalServices.ClientState.Login += OnLogin;
+        await GlobalServices.Framework.RunSafelyWithTimeout(() => {
+            GlobalServices.Framework.Update += OnFrameworkUpdate;
+            GlobalServices.ClientState.Login += OnLogin;
+            GlobalServices.ClientState.Logout += OnLogout;
+            if (GlobalServices.ClientState.IsLoggedIn) {
+                OnLogin();
+            }
+        }, cancellationToken, FrameworkStartupTimeout);
     }
 
     public async ValueTask DisposeAsync() {
         try {
             GlobalServices.Framework.Update -= OnFrameworkUpdate;
             GlobalServices.ClientState.Login -= OnLogin;
+            GlobalServices.ClientState.Logout -= OnLogout;
             GlobalServices.CommandManager.RemoveHandler(CommandName);
 
             if (OverlayManager is not null) {
@@ -70,7 +73,7 @@ public class Plugin : IAsyncDalamudPlugin {
             }
 
             await GlobalServices.Framework.RunSafely(() => GlobalServices.OverlayController?.Dispose());
-            await GlobalServices.Framework.RunSafely(KamiToolKitLibrary.Dispose);
+            await KamiToolKitLibrary.DisposeAsync();
         }
         finally {
             OverlayConfigRegistry.Clear();
@@ -87,12 +90,16 @@ public class Plugin : IAsyncDalamudPlugin {
     }
 
     private void OnCommand(string command, string args) {
-        if (args is "toggleall") {
+        if (args.Trim().Equals("setup", StringComparison.OrdinalIgnoreCase)) {
+            OverlayManager.OpenSetup();
+        }
+        else if (args is "toggleall") {
             GlobalServices.Framework.RunOnFrameworkThread(() => {
-                OverlayManager.PlayerCombinedOverlayInstance?.IsVisible = !OverlayManager.PlayerCombinedOverlayInstance.IsVisible;
-                OverlayManager.EnemyMultiDoTOverlayInstance?.IsVisible = !OverlayManager.EnemyMultiDoTOverlayInstance.IsVisible;
-                OverlayManager.PlayerBuffsOverlayInstance?.IsVisible = !OverlayManager.PlayerBuffsOverlayInstance.IsVisible;
-                OverlayManager.PlayerDebuffsOverlayInstance?.IsVisible = !OverlayManager.PlayerDebuffsOverlayInstance.IsVisible;
+                foreach (var kind in Enum.GetValues<NodeKind>()) {
+                    if (OverlayManager.GetOverlay(kind) is { } overlay) {
+                        overlay.IsVisible = !overlay.IsVisible;
+                    }
+                }
             });
         }
         else {
@@ -101,8 +108,14 @@ public class Plugin : IAsyncDalamudPlugin {
     }
 
     private void OnLogin() {
+        if (OverlayManager.SetupPending) {
+            OverlayManager.OpenSetup();
+            return;
+        }
         #if DEBUG
             OverlayManager.OpenConfig();
         #endif
     }
+
+    private void OnLogout(int type, int code) => OverlayManager.CloseSetup();
 }

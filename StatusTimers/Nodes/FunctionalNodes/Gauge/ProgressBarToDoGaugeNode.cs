@@ -1,9 +1,8 @@
-using System.Numerics;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Classes;
-using KamiToolKit.Enums;
-using KamiToolKit.Nodes;
-using StatusTimers.Nodes.FunctionalNodes.Gauge;
+using KamiToolKit.Core.Enums;
+using KamiToolKit.UI.Nodes;
+using KamiToolKit.UI.Nodes.Parts;
+using System.Numerics;
 
 namespace StatusTimers.Nodes.FunctionalNodes.Gauge;
 
@@ -12,13 +11,14 @@ public unsafe class ProgressBarToDoGaugeNode : ComponentGaugeProgressNode
     private const string TexturePath = "ui/uld/ToDoList.tex";
     private const float NativeWidth = 44.0f;
     private const float NativeHeight = 12.0f;
+    private const float TrackCapWidth = 6.0f;
     private const DrawFlags GaugeDrawFlags = 0;
     private const NodeFlags HiddenGaugeNodeFlags =
         NodeFlags.AnchorTop | NodeFlags.AnchorLeft | NodeFlags.Enabled | NodeFlags.EmitsEvents;
     private const NodeFlags VisibleGaugeNodeFlags =
         HiddenGaugeNodeFlags | NodeFlags.Visible;
 
-    public ProgressBarToDoGaugeNode()
+    public ProgressBarToDoGaugeNode(bool preserveEnds = false)
     {
         BackgroundColorMode = GaugeColorMode.Flat;
         DefaultColorMode = GaugeColorMode.Flat;
@@ -48,8 +48,8 @@ public unsafe class ProgressBarToDoGaugeNode : ComponentGaugeProgressNode
             Position = Vector2.Zero,
             Size = new Vector2(NativeWidth, NativeHeight),
             Origin = Vector2.Zero,
-            LeftOffset = 6.0f,
-            RightOffset = 6.0f,
+            LeftOffset = TrackCapWidth,
+            RightOffset = TrackCapWidth,
             Parts = CreateParts(),
         };
         StaticBackdropNode.Node->PartsList->Id = 1;
@@ -69,7 +69,7 @@ public unsafe class ProgressBarToDoGaugeNode : ComponentGaugeProgressNode
         };
         MainFillNode.Node->PartsList->Id = 1;
 
-        InitializeGauge(new Vector2(NativeWidth, NativeHeight));
+        InitializeGauge(new Vector2(NativeWidth, NativeHeight), minimumLayoutWidth: preserveEnds ? TrackCapWidth * 2 : 0);
     }
 
     private static Part[] CreateParts()

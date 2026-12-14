@@ -1,12 +1,10 @@
-using Dalamud.Game.Addon.Events.EventDataTypes;
-using KamiToolKit.Nodes;
+using KamiToolKit.UI.Nodes.Components;
 using System.Numerics;
 
 namespace StatusTimers.Nodes.FunctionalNodes;
 
 public class ColorPreviewButtonNode : ButtonBase {
-    private ColorPreviewNode _colorPreview;
-    private bool _isNodeDisposed;
+    private readonly ColorPreviewNode _colorPreview;
 
     public ColorPreviewButtonNode() {
         _colorPreview = new ColorPreviewNode {
@@ -22,7 +20,7 @@ public class ColorPreviewButtonNode : ButtonBase {
         InitializeComponentEvents();
     }
 
-    public bool IsNodeDisposed => _isNodeDisposed;
+    public bool IsNodeDisposed => IsDisposed;
 
     public override Vector4 Color
     {
@@ -42,16 +40,4 @@ public class ColorPreviewButtonNode : ButtonBase {
 
     private void LoadTimelines()
         => LoadTwoPartTimelines(this, _colorPreview);
-
-    protected override void Dispose(bool isNativeDestructor)
-    {
-        if (_isNodeDisposed)
-        {
-            base.Dispose(isNativeDestructor);
-            return;
-        }
-        _isNodeDisposed = true;
-        _colorPreview.Dispose();
-        base.Dispose(isNativeDestructor);
-    }
 }

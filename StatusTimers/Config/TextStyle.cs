@@ -1,7 +1,7 @@
+using FFXIVClientStructs.FFXIV.Component.GUI;
+using Newtonsoft.Json;
 using System;
 using System.Numerics;
-using Newtonsoft.Json;
-using FFXIVClientStructs.FFXIV.Component.GUI;
 
 namespace StatusTimers.Config;
 

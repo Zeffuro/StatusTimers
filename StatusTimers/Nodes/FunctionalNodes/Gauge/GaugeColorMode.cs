@@ -7,4 +7,5 @@ public enum GaugeColorMode
     BrightAdditive,
     TextureAlpha,
     Flat,
+    Solid,
 }

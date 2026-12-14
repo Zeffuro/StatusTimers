@@ -20,6 +20,8 @@ public record StatusInfo(
     char? EnemyLetter = null,
     StatusCategory StatusType = StatusCategory.Buff
 ) {
+    public float RemainingSeconds { get; internal set; } = RemainingSeconds;
+
     public StatusKey Key => new(GameObjectId, Id, SourceObjectId);
     public virtual bool Equals(StatusInfo? other) => other != null
         && Id == other.Id && GameObjectId == other.GameObjectId && SourceObjectId == other.SourceObjectId

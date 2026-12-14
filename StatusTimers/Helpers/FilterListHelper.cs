@@ -1,7 +1,6 @@
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Keys;
 using Dalamud.Interface.ImGuiNotification;
-using StatusTimers.Config;
 using System;
 using System.Collections.Generic;
 using GlobalServices = StatusTimers.Services.Services;
@@ -21,31 +20,56 @@ public static class FilterListHelper {
         GlobalServices.Logger.Info("Filter list exported to clipboard.");
     }
 
-    public static void TryImportFilterListFromClipboard(StatusTimerOverlayConfig config, Action? onChanged)
+    public static void TryImportFilterListFromClipboard(HashSet<uint> filterList, Action onChanged)
     {
         if (!GlobalServices.KeyState[VirtualKey.SHIFT]) {
             return;
         }
-        Notification notification = new() {
-            Content = "Filter list imported from clipboard.",
+        if (!TryReadFilterList(ImGui.GetClipboardText(), out var imported)) {
+            GlobalServices.NotificationManager.AddNotification(new Notification {
+                Content = "Clipboard data was invalid or could not be imported.",
+                Type = NotificationType.Error,
+            });
+            GlobalServices.Logger.Warning("Clipboard is empty or invalid for import.");
+            return;
+        }
+
+        filterList.Clear();
+        filterList.UnionWith(imported);
+        onChanged();
+        GlobalServices.NotificationManager.AddNotification(new Notification {
+            Content = $"Imported {imported.Count} filter IDs from clipboard.",
             Type = NotificationType.Success,
-        };
-        var clipboard = ImGui.GetClipboardText();
-        if (!string.IsNullOrWhiteSpace(clipboard)) {
-            var imported = Util.DeserializeFilterList(clipboard);
-            config.FilterList.Clear();
-            foreach (var id in imported) {
-                config.FilterList.Add(id);
+        });
+        GlobalServices.Logger.Info($"Imported {imported.Count} filter IDs from clipboard.");
+    }
+
+    private static bool TryReadFilterList(string? clipboard, out HashSet<uint> imported) {
+        imported = [];
+        if (string.IsNullOrWhiteSpace(clipboard)) {
+            return false;
+        }
+
+        string decoded;
+        try {
+            decoded = Util.DecompressFromBase64(clipboard);
+        }
+        catch {
+            return false;
+        }
+
+        if (decoded.Length == 0) {
+            return true;
+        }
+
+        foreach (var part in decoded.Split(',')) {
+            if (!uint.TryParse(part, out var id)) {
+                return false;
             }
 
-            onChanged?.Invoke();
-            notification.Content = $"Imported {imported.Count} filter IDs from clipboard.";
-            GlobalServices.Logger.Info($"Imported {imported.Count} filter IDs from clipboard.");
-        } else {
-            notification.Content = "Clipboard data was invalid or could not be imported.";
-            notification.Type = NotificationType.Error;
-            GlobalServices.Logger.Warning("Clipboard is empty or invalid for import.");
+            imported.Add(id);
         }
-        GlobalServices.NotificationManager.AddNotification(notification);
+
+        return true;
     }
 }

@@ -1,10 +1,11 @@
-using System;
-using System.Numerics;
-using KamiToolKit.BaseTypes;
-using KamiToolKit.Nodes;
-using KamiToolKit.Nodes.Simplified;
+using KamiToolKit.Core.Primitives;
+using KamiToolKit.UI.Nodes;
+using KamiToolKit.UI.Nodes.Components;
+using KamiToolKit.UI.Nodes.Simplified;
 using StatusTimers.Enums;
 using StatusTimers.Nodes.FunctionalNodes.Gauge;
+using System;
+using System.Numerics;
 
 namespace StatusTimers.Nodes.FunctionalNodes;
 
@@ -14,37 +15,57 @@ public sealed class StatusProgressNode : ResNode
     private readonly ComponentGaugeProgressNode? gaugeNode;
     private readonly NineGridNode? legacyFillNode;
     private readonly NineGridNode? legacyBackgroundNode;
-    private readonly NodeBase borderNode;
+    private readonly NodeBase? borderNode;
     private readonly bool ownsBorder;
     private readonly Vector3 legacyFillMultiply;
     private float progress;
+    private bool fillRightToLeft;
     private Vector4 barColor;
 
     public ProgressBarType BarType { get; }
+    public ProgressBarSizing Sizing { get; }
 
-    public StatusProgressNode(ProgressBarType barType)
+    public StatusProgressNode(ProgressBarType barType, ProgressBarSizing sizing = ProgressBarSizing.ScaleTexture)
     {
         BarType = barType;
+        Sizing = ProgressBarTypeOptions.GetEffectiveSizing(barType, sizing);
+        var preserveEnds = Sizing == ProgressBarSizing.PreserveEnds;
         switch (barType)
         {
             case ProgressBarType.Cast:
-                gaugeNode = new ProgressBarCastGaugeNode();
+                gaugeNode = new ProgressBarCastGaugeNode(preserveEnds);
                 barNode = gaugeNode;
                 break;
             case ProgressBarType.EnemyCast:
-                gaugeNode = new ProgressBarEnemyCastGaugeNode();
+                gaugeNode = new ProgressBarEnemyCastGaugeNode(preserveEnds);
                 barNode = gaugeNode;
                 break;
             case ProgressBarType.ToDo:
-                gaugeNode = new ProgressBarToDoGaugeNode();
+                gaugeNode = new ProgressBarToDoGaugeNode(preserveEnds);
                 barNode = gaugeNode;
                 break;
             case ProgressBarType.PartyListHp:
-                gaugeNode = new ProgressBarPartyListHpNode();
+                gaugeNode = new ProgressBarPartyListHpNode(preserveEnds);
                 barNode = gaugeNode;
                 break;
             case ProgressBarType.LimitBreak:
-                gaugeNode = new ProgressBarLimitBreakGaugeNode();
+                gaugeNode = new ProgressBarLimitBreakGaugeNode(preserveEnds);
+                barNode = gaugeNode;
+                break;
+            case ProgressBarType.ContentGauge:
+                gaugeNode = new ProgressBarContentGaugeNode(preserveEnds);
+                barNode = gaugeNode;
+                break;
+            case ProgressBarType.AetherGauge:
+            case ProgressBarType.CustomDeliveries:
+            case ProgressBarType.ItemInspection:
+            case ProgressBarType.CollectableNegotiation:
+            case ProgressBarType.GoldSaucerGauge:
+                gaugeNode = new StockStripGaugeNode(barType, preserveEnds);
+                barNode = gaugeNode;
+                break;
+            case ProgressBarType.BardArrow:
+                gaugeNode = new ProgressBarBardArrowNode(preserveEnds);
                 barNode = gaugeNode;
                 break;
             case ProgressBarType.ToDoLegacy:
@@ -77,7 +98,7 @@ public sealed class StatusProgressNode : ResNode
         {
             borderNode = existingBorder;
         }
-        else
+        else if (ProgressBarTypeOptions.SupportsBorder(barType))
         {
             ownsBorder = true;
             borderNode = new SimpleNineGridNode
@@ -100,6 +121,25 @@ public sealed class StatusProgressNode : ResNode
         {
             progress = float.IsFinite(value) ? Math.Clamp(value, 0, 1) : 0;
             ApplyProgress();
+        }
+    }
+
+    public bool FillRightToLeft
+    {
+        get => fillRightToLeft;
+        set
+        {
+            if (fillRightToLeft == value) {
+                return;
+            }
+
+            fillRightToLeft = value;
+            if (gaugeNode != null) {
+                gaugeNode.FillRightToLeft = value;
+            }
+            else if (legacyFillNode != null) {
+                legacyFillNode.X = value ? Width - legacyFillNode.Width : 0;
+            }
         }
     }
 
@@ -143,13 +183,23 @@ public sealed class StatusProgressNode : ResNode
 
     public Vector4 BorderColor
     {
-        set => GaugeColors.Apply(borderNode, value, GaugeColorMode.Additive);
+        set
+        {
+            if (borderNode != null) {
+                GaugeColors.Apply(borderNode, value, GaugeColorMode.Additive);
+            }
+        }
     }
 
     public bool BorderVisible
     {
-        get => borderNode.IsVisible;
-        set => borderNode.IsVisible = value;
+        get => borderNode?.IsVisible ?? false;
+        set
+        {
+            if (borderNode != null) {
+                borderNode.IsVisible = value;
+            }
+        }
     }
 
     protected override void OnSizeChanged()
@@ -160,7 +210,7 @@ public sealed class StatusProgressNode : ResNode
         }
 
         barNode.Size = Size;
-        if (ownsBorder) {
+        if (ownsBorder && borderNode != null) {
             borderNode.Size = Size;
         }
 
@@ -174,6 +224,9 @@ public sealed class StatusProgressNode : ResNode
         }
         else if (legacyFillNode != null) {
             legacyFillNode.Width = Width * progress;
+            if (fillRightToLeft) {
+                legacyFillNode.X = Width - legacyFillNode.Width;
+            }
         }
     }
 

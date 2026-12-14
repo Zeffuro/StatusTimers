@@ -1,71 +1,92 @@
-using System;
-using System.Collections.Generic;
-using System.Numerics;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using StatusTimers.Enums;
 using StatusTimers.Helpers;
+using System;
+using System.Collections.Generic;
+using System.Numerics;
 using static StatusTimers.Config.StatusTimerOverlayConfig;
 
 namespace StatusTimers.Config;
 
 public sealed record BuiltInPreset(string Id, string Name, string Description);
 
+internal enum SetupLayout { Off, Classic, Icons, Bars }
+
 public static class BuiltInPresetCatalog
 {
     public static IReadOnlyList<BuiltInPreset> All { get; } = Array.AsReadOnly(new[]
     {
-        new BuiltInPreset("classic", "Classic", "Default layout."),
-        new BuiltInPreset("compact-icons", "Compact Icons", "Icons with timers underneath."),
-        new BuiltInPreset("buff-bars", "Buff Bars", "Statuses in a vertical list with progressbars."),
-        new BuiltInPreset("split", "Split Buffs/Debuffs", "Separate buff and debuff overlays.")
+        new BuiltInPreset("classic", "Classic", "One list for buffs and debuffs, with names and timers."),
+        new BuiltInPreset("compact-icons", "Compact Icons", "Buffs and debuffs in a grid, with timers below the icons."),
+        new BuiltInPreset("buff-bars", "Buff Bars", "One bar per buff or debuff in a single list."),
+        new BuiltInPreset("split", "Split Buffs/Debuffs", "Move the buff and debuff lists separately.")
     });
 
-    public static OverlaySetup Create(string id, OverlaySetup current)
+    public static OverlaySetup Create(string id, OverlaySetup current) => Create(id, current, true, 100);
+
+    internal static OverlaySetup Create(string id, OverlaySetup current, bool multiDoT, int scale)
     {
         ArgumentNullException.ThrowIfNull(current);
-        if (id is not ("classic" or "compact-icons" or "buff-bars" or "split")) {
-            throw new ArgumentException("Unknown built-in preset.", nameof(id));
-        }
+        var layout = id switch
+        {
+            "classic" => SetupLayout.Classic,
+            "compact-icons" => SetupLayout.Icons,
+            "buff-bars" or "split" => SetupLayout.Bars,
+            _ => throw new ArgumentException("Unknown built-in preset.", nameof(id))
+        };
+        var split = id == "split";
+        return Create(current, scale, kind => kind switch
+        {
+            NodeKind.Combined => (!split, layout),
+            NodeKind.MultiDoT => (multiDoT, layout),
+            _ => (split, layout)
+        }, split);
+    }
 
+    internal static OverlaySetup CreateCustom(OverlaySetup current, int scale,
+        IReadOnlyDictionary<NodeKind, SetupLayout> layouts, ProgressBarType barType) =>
+        Create(current, scale, kind => (layouts[kind] != SetupLayout.Off, layouts[kind]), true, barType);
+
+    private static OverlaySetup Create(OverlaySetup current, int scale,
+        Func<NodeKind, (bool Enabled, SetupLayout Layout)> select, bool splitColors, ProgressBarType? barType = null)
+    {
         var setup = ConfigTransfer.CloneSetup(current);
         foreach (var kind in Enum.GetValues<NodeKind>())
         {
-            if (!setup.Overlays.TryGetValue(kind, out var config)) {
+            if (!setup.Overlays.TryGetValue(kind, out var config))
+            {
                 setup.Overlays[kind] = config = new StatusTimerOverlayConfig(kind);
             }
 
-            ApplyClassic(config, kind);
-            config.Enabled = kind == NodeKind.MultiDoT || (id == "split"
-                ? kind is NodeKind.Buffs or NodeKind.Debuffs
-                : kind == NodeKind.Combined);
+            ResetVisuals(config, kind);
+            config.ScaleInt = scale;
+            var (enabled, layout) = select(kind);
+            config.Enabled = enabled;
 
-            switch (id)
+            switch (layout)
             {
-                case "classic":
+                case SetupLayout.Classic:
                     config.ItemsPerLine = 8;
                     config.MaxStatuses = 16;
                     break;
-                case "compact-icons":
+                case SetupLayout.Icons:
                     ApplyCompactIcons(config);
                     break;
-                case "buff-bars":
-                    ApplyBars(config, kind, new Vector4(0.36f, 0.64f, 0.90f, 1));
+                case SetupLayout.Bars:
+                    ApplyBars(config, kind, splitColors);
                     break;
-                case "split":
-                    var color = kind switch
-                    {
-                        NodeKind.Buffs => new Vector4(0.32f, 0.76f, 0.49f, 1),
-                        NodeKind.Debuffs => new Vector4(0.90f, 0.39f, 0.36f, 1),
-                        _ => new Vector4(0.77f, 0.59f, 0.90f, 1)
-                    };
-                    ApplyBars(config, kind, color);
-                    break;
+            }
+
+            if (enabled && config.Progress.IsVisible && barType is { } type)
+            {
+                config.Progress.StyleBar!.BarType = type;
+                config.Progress.StyleBar.ColorTreatment = ProgressBarColorTreatment.Auto;
             }
         }
         return setup;
     }
 
-    private static void ApplyClassic(StatusTimerOverlayConfig config, NodeKind kind)
+    private static void ResetVisuals(StatusTimerOverlayConfig config, NodeKind kind)
     {
         var defaults = new StatusTimerOverlayConfig(kind);
         config.Icon = defaults.Icon;
@@ -80,7 +101,6 @@ public static class BuiltInPresetCatalog
         config.ItemsPerLine = defaults.ItemsPerLine;
         config.MaxStatuses = defaults.MaxStatuses;
         config.GrowDirection = defaults.GrowDirection;
-        config.ScaleInt = defaults.ScaleInt;
         config.StatusHorizontalPadding = defaults.StatusHorizontalPadding;
         config.StatusVerticalPadding = defaults.StatusVerticalPadding;
     }
@@ -105,12 +125,12 @@ public static class BuiltInPresetCatalog
         config.Timer.Style.Alignment = AlignmentType.Center;
     }
 
-    private static void ApplyBars(StatusTimerOverlayConfig config, NodeKind kind, Vector4 color)
+    private static void ApplyBars(StatusTimerOverlayConfig config, NodeKind kind, bool splitColors)
     {
         var showActor = kind == NodeKind.MultiDoT;
         config.RowWidth = 300;
         config.MaxStatuses = 12;
-        config.RowHeight = 48;
+        config.RowHeight = showActor ? 60 : 48;
         config.FillRowsFirst = true;
         config.ItemsPerLine = 1;
         config.StatusHorizontalPadding = 8;
@@ -128,17 +148,23 @@ public static class BuiltInPresetCatalog
         config.Actor.Anchor = Rectangle(40, 22, 208, 16);
         config.Actor.Style!.FontSize = 12;
         config.Actor.Style.Alignment = AlignmentType.Left;
-        config.Progress.Anchor = Rectangle(40, showActor ? 41 : 34, 256, 6);
+        config.Progress.Anchor = Rectangle(40, showActor ? 38 : 24, 256, 20);
         config.Progress.StyleBar = new BarStyle
         {
             ColorTreatment = ProgressBarColorTreatment.Flat,
-            ProgressColor = color,
+            ProgressColor = kind switch
+            {
+                _ when !splitColors => new Vector4(0.36f, 0.64f, 0.90f, 1),
+                NodeKind.Buffs => new Vector4(0.32f, 0.76f, 0.49f, 1),
+                NodeKind.Debuffs => new Vector4(0.90f, 0.39f, 0.36f, 1),
+                _ => new Vector4(0.77f, 0.59f, 0.90f, 1)
+            },
             BackgroundColor = new Vector4(0.08f, 0.09f, 0.12f, 0.85f),
             BorderColor = new Vector4(0, 0, 0, 0.9f),
             BorderVisible = true
         };
         config.Background.IsVisible = false;
-        config.Background.Anchor = Rectangle(0, 0, 300, 48);
+        config.Background.Anchor = Rectangle(0, 0, config.RowWidth, config.RowHeight);
     }
 
     private static StatusNodeAnchorConfig Rectangle(float x, float y, float width, float height) => new()

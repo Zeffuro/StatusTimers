@@ -1,11 +1,12 @@
 using Dalamud.IoC;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
-using KamiToolKit.UiOverlay;
+using KamiToolKit.UI.Overlays.UiOverlay;
 
 namespace StatusTimers.Services;
 
 public class Services {
+    [PluginService] public static IAddonEventManager AddonEventManager { get; private set; } = null!;
     [PluginService] public static IClientState ClientState { get; private set; } = null!;
     [PluginService] public static ICommandManager CommandManager { get; private set; } = null!;
     [PluginService] public static ICondition Condition { get; private set; } = null!;
@@ -21,6 +22,7 @@ public class Services {
     public static OverlayController OverlayController { get; set; } = null!;
 
     public static void Clear() {
+        AddonEventManager = null!;
         ClientState = null!;
         CommandManager = null!;
         Condition = null!;

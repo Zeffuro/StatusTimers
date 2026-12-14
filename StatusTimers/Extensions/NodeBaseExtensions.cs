@@ -1,6 +1,6 @@
-using KamiToolKit.BaseTypes;
-using KamiToolKit.Nodes;
-using StatusTimers.Nodes.FunctionalNodes;
+using KamiToolKit.Core.Primitives;
+using KamiToolKit.UI.Nodes;
+using KamiToolKit.UI.Nodes.Components;
 using BackgroundTextNode = StatusTimers.Nodes.FunctionalNodes.BackgroundTextNode;
 using GlobalServices = StatusTimers.Services.Services;
 

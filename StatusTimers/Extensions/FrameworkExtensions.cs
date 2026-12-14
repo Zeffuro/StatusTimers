@@ -1,14 +1,15 @@
+using Dalamud.Plugin.Services;
+using Dalamud.Utility;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
-using Dalamud.Plugin.Services;
-using Dalamud.Utility;
 
 namespace StatusTimers.Extensions;
 
 public static class FrameworkExtensions {
     public static Task RunSafely(this IFramework framework, Action runAction)
-        => RunSafely(framework, runAction, CancellationToken.None);
+        =>
+            framework.RunSafely(runAction, CancellationToken.None);
 
     public static async Task RunSafely(this IFramework framework, Action runAction, CancellationToken cancellationToken) {
         if (framework.IsFrameworkUnloading) {

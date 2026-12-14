@@ -1,12 +1,13 @@
 using Dalamud.Interface;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Classes;
+using KamiToolKit.UI;
 using Newtonsoft.Json;
 using StatusTimers.Enums;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Numerics;
+
 // ReSharper disable InconsistentNaming
 
 namespace StatusTimers.Config;

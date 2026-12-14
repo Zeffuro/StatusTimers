@@ -1,7 +1,7 @@
 using Dalamud.Interface;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Extensions;
-using KamiToolKit.Nodes;
+using KamiToolKit.Core.Extensions;
+using KamiToolKit.UI.Nodes;
 using Lumina.Text.ReadOnly;
 using System;
 using System.Drawing;
@@ -39,7 +39,7 @@ public sealed class BackgroundTextNode : ResNode
     public ReadOnlySeString String {
         get => TextNode.String;
         set {
-            if (TextNode.String.ToString() == value.ToString()) {
+            if (TextNode.String.Equals(value)) {
                 return;
             }
 
@@ -109,7 +109,7 @@ public sealed class BackgroundTextNode : ResNode
     public void UpdateLayout()
     {
         var currentString = TextNode.String;
-        if (currentString.ToString() == _lastLayoutString.ToString()) {
+        if (currentString.Equals(_lastLayoutString)) {
             return;
         }
 

@@ -1,13 +1,15 @@
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.BaseTypes;
-using KamiToolKit.Enums;
-using KamiToolKit.Extensions;
-using KamiToolKit.Nodes;
-using KamiToolKit.Nodes.Simplified;
-using KamiToolKit.Timelines;
+using KamiToolKit.Core.Enums;
+using KamiToolKit.Core.Extensions;
+using KamiToolKit.Core.Primitives;
+using KamiToolKit.Services.Timelines;
+using KamiToolKit.UI.Nodes;
+using KamiToolKit.UI.Nodes.Components;
+using KamiToolKit.UI.Nodes.Simplified;
 using StatusTimers.Config;
 using StatusTimers.Enums;
 using StatusTimers.Extensions;
+using StatusTimers.Helpers;
 using StatusTimers.Models;
 using StatusTimers.Nodes.FunctionalNodes;
 using System;
@@ -37,6 +39,7 @@ public sealed class StatusTimerNode<TKey> : ResNode {
     private Dictionary<string, Vector2> _anchorCache = new();
 
     private StatusInfo? _lastStatusInfo;
+    private string? _displayedTime;
 
     private bool _isDisposed;
     private bool _iconClickRegistered;
@@ -46,24 +49,20 @@ public sealed class StatusTimerNode<TKey> : ResNode {
 
         var config = _getOverlayConfig();
 
-        _containerResNode = new ResNode() {
+        _containerResNode = new ResNode {
             IsVisible = true,
             Width = config.RowWidth,
             Height = config.RowHeight,
             Origin = new Vector2(15.0f, 30.0f)
         };
 
-        // Background
-        _statusBackgroundNode = new NineGridBackgroundNode {
-        };
+        _statusBackgroundNode = new NineGridBackgroundNode();
         ApplyNodeSettings(_statusBackgroundNode, config.Background);
 
-        // Icon
         _iconNode = new IconImageNode { ImageNodeFlags = 0, WrapMode = WrapMode.Stretch };
         _iconNode.TextureSize = new Vector2(24, 32);
         ApplyNodeSettings(_iconNode, config.Icon);
 
-        // Status Name
         _statusName = new BackgroundTextNode {
             ShowBackground = config.Name.BackgroundEnabled == true
         };
@@ -73,15 +72,14 @@ public sealed class StatusTimerNode<TKey> : ResNode {
             config.Name.Style.Changed += OnStatusNameTextStyleChanged;
         }
 
-        // Progress
-        _progressNode = new StatusProgressNode(config.Progress.StyleBar?.BarType ?? ProgressBarType.CastLegacy);
+        _progressNode = new StatusProgressNode(config.Progress.StyleBar?.BarType ?? ProgressBarType.CastLegacy,
+            config.Progress.StyleBar?.Sizing ?? ProgressBarSizing.ScaleTexture);
         ApplyNodeSettings(_progressNode, config.Progress);
         ApplyBarStyle(_progressNode, config.Progress.StyleBar);
         if (config.Progress.StyleBar != null) {
             config.Progress.StyleBar.Changed += OnProgressBarStyleChanged;
         }
 
-        // Actor Name
         _actorName = config.Actor.BackgroundEnabled == true ? new TextNineGridNode() : new TextNode();
         ApplyNodeSettings(_actorName, config.Actor);
         ApplyTextStyle(_actorName, config.Actor.Style);
@@ -89,7 +87,6 @@ public sealed class StatusTimerNode<TKey> : ResNode {
             config.Actor.Style.Changed += OnActorNameTextStyleChanged;
         }
 
-        // Timer
         _statusRemaining = config.Timer.BackgroundEnabled == true ? new TextNineGridNode() : new TextNode();
         ApplyNodeSettings(_statusRemaining, config.Timer);
         ApplyTextStyle(_statusRemaining, config.Timer.Style);
@@ -153,11 +150,15 @@ public sealed class StatusTimerNode<TKey> : ResNode {
             ClearAnchorCache();
 
             var barType = config.Progress.StyleBar?.BarType ?? ProgressBarType.CastLegacy;
-            var barChanged = _progressNode.BarType != barType;
+            var sizing = ProgressBarTypeOptions.GetEffectiveSizing(barType,
+                config.Progress.StyleBar?.Sizing ?? ProgressBarSizing.ScaleTexture);
+            var barChanged = _progressNode.BarType != barType || _progressNode.Sizing != sizing;
             if (barChanged) {
-                _progressNode.Dispose();
-                _progressNode = new StatusProgressNode(barType);
-                _progressNode.AttachNode(_containerResNode);
+                var previous = _progressNode;
+                var replacement = new StatusProgressNode(barType, sizing) { IsVisible = false };
+                replacement.AttachNode(_containerResNode);
+                _progressNode = replacement;
+                previous.Dispose();
             }
 
             bool needsRebuildActor = (_actorName is TextNineGridNode) != (config.Actor.BackgroundEnabled == true);
@@ -214,7 +215,7 @@ public sealed class StatusTimerNode<TKey> : ResNode {
                 tn.AlignmentType = style.Alignment ?? AlignmentType.Left;
                 break;
             case TextNineGridNode ngn:
-                ngn.FontSize = style.FontSize;
+                ngn.FontSize = (uint)style.FontSize;
                 ngn.FontType = style.FontType;
                 ngn.TextColor = style.TextColor;
                 ngn.TextOutlineColor = style.TextOutlineColor;
@@ -238,6 +239,7 @@ public sealed class StatusTimerNode<TKey> : ResNode {
         }
 
         node.ColorTreatment = style.ColorTreatment;
+        node.FillRightToLeft = style.FillRightToLeft;
         node.BackgroundColor = style.BackgroundColor ??  BarStyleDefaults.BackgroundColor;
         node.BarColor = style.ProgressColor ?? BarStyleDefaults.ProgressColor;
         node.BorderColor = style.BorderColor ??  BarStyleDefaults.BorderColor;
@@ -393,6 +395,7 @@ public sealed class StatusTimerNode<TKey> : ResNode {
         if (rebuildTimer) {
             _statusRemaining.Dispose();
             _statusRemaining = config.Timer.BackgroundEnabled == true ? new TextNineGridNode() : new TextNode();
+            _displayedTime = null;
             ApplyNodeSettings(_statusRemaining, config.Timer);
             ApplyTextStyle(_statusRemaining, config.Timer.Style);
 
@@ -437,17 +440,19 @@ public sealed class StatusTimerNode<TKey> : ResNode {
             _progressNode.IsVisible = false;
             _progressNode.Progress = 0f;
             _statusRemaining.IsVisible = false;
-            _statusRemaining.SetText(string.Empty);
+            SetTimerText(string.Empty);
         } else {
             if (Math.Abs(StatusInfo.RemainingSeconds - StatusInfo.MaxSeconds) < 0.01 && config.AnimationsEnabled) {
                 Timeline?.PlayAnimation(10);
             }
             _progressNode.IsVisible = config.Progress.IsVisible;
-            float progress = Math.Clamp(Helpers.Util.CalculateProgressRatio(StatusInfo.RemainingSeconds, StatusInfo.MaxSeconds), 0f, 1f);
+            float progress = Math.Clamp(Util.CalculateProgressRatio(StatusInfo.RemainingSeconds, StatusInfo.MaxSeconds), 0f, 1f);
             _progressNode.Progress = float.IsFinite(progress) ? progress : 0f;
 
             _statusRemaining.IsVisible = config.Timer.IsVisible;
-            _statusRemaining.SetText(Helpers.Util.SafeFormatTime(StatusInfo.RemainingSeconds, config.TimerFormat));
+            if (config.Timer.IsVisible) {
+                SetTimerText(Util.SafeFormatTime(StatusInfo.RemainingSeconds, config.TimerFormat));
+            }
         }
 
         _lastStatusInfo = StatusInfo;
@@ -462,10 +467,17 @@ public sealed class StatusTimerNode<TKey> : ResNode {
         _actorName.IsVisible = false;
 
         _statusName.SetText(string.Empty);
-        _statusRemaining.SetText(string.Empty);
+        SetTimerText(string.Empty);
         _progressNode.Progress = 0f;
         _actorName.SetText(string.Empty);
         _lastStatusInfo = null;
+    }
+
+    private void SetTimerText(string time) {
+        if (_displayedTime != time) {
+            _statusRemaining.SetText(time);
+            _displayedTime = time;
+        }
     }
 
     private void OnStatusNameTextStyleChanged() => ApplyTextStyle(_statusName, _getOverlayConfig().Name.Style);
@@ -526,41 +538,6 @@ public sealed class StatusTimerNode<TKey> : ResNode {
         node.AddTimeline(fadeAnimation.Build());
     }
 
-    private TextStyle? GetCurrentTextStyle(NodeBase node)
-    {
-        return node switch
-        {
-            TextNode text => new TextStyle
-            {
-                FontSize = (int)text.FontSize,
-                FontType = text.FontType,
-                TextColor = text.TextColor,
-                TextOutlineColor = text.TextOutlineColor,
-                TextFlags = text.TextFlags,
-                Alignment = text.AlignmentType
-            },
-            TextNineGridNode nine => new TextStyle
-            {
-                FontSize = nine.FontSize,
-                FontType = nine.FontType,
-                TextColor = nine.TextColor,
-                TextOutlineColor = nine.TextOutlineColor,
-                TextFlags = nine.TextFlags,
-                Alignment = nine.AlignmentType
-            },
-            BackgroundTextNode backgroundText => new TextStyle
-            {
-                FontSize = backgroundText.FontSize,
-                FontType = backgroundText.FontType,
-                TextColor = backgroundText.TextColor,
-                TextOutlineColor = backgroundText.TextOutlineColor,
-                TextFlags = backgroundText.TextFlags,
-                Alignment = backgroundText.AlignmentType
-            },
-            _ => null
-        };
-    }
-
     protected override void Dispose(bool isNativeDestructor) {
         if (_isDisposed) {
             return;
@@ -580,8 +557,6 @@ public sealed class StatusTimerNode<TKey> : ResNode {
         if (_getOverlayConfig().Timer.Style is { } timerStyle) {
             timerStyle.Changed -= OnStatusRemainingTextStyleChanged;
         }
-        _containerResNode.Dispose();
-
         base.Dispose(isNativeDestructor);
     }
 

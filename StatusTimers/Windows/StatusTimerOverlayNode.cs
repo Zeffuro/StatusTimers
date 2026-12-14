@@ -1,6 +1,10 @@
-using KamiToolKit.Enums;
-using KamiToolKit.Nodes;
-using KamiToolKit.UiOverlay;
+using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+using KamiToolKit.Core.Enums;
+using KamiToolKit.Core.Primitives;
+using KamiToolKit.UI.Nodes;
+using KamiToolKit.UI.Nodes.Components;
+using KamiToolKit.UI.Overlays.UiOverlay;
 using Newtonsoft.Json;
 using StatusTimers.Config;
 using StatusTimers.Enums;
@@ -11,7 +15,6 @@ using StatusTimers.Nodes.LayoutNodes;
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Numerics;
 using GlobalServices = StatusTimers.Services.Services;
 using Util = StatusTimers.Helpers.Util;
@@ -24,15 +27,21 @@ public class StatusTimerOverlayNode<TKey> : OverlayNode where TKey : notnull {
 
     private readonly NodeKind _nodeKind;
     private readonly ResNode _rootContainer;
-    private readonly HybridDirectionalFlexNode<StatusTimerNode<TKey>> _statusContainer;
+    private readonly HybridDirectionalFlexNode _statusContainer;
     private readonly Dictionary<StatusKey, StatusTimerNode<TKey>> _activeStatusNodes = new();
     private readonly List<StatusTimerNode<TKey>> _allStatusNodes = [];
     private readonly Queue<StatusTimerNode<TKey>> _inactiveStatusNodes = new();
+    private readonly HashSet<StatusKey> _currentKeys = [];
+    private readonly List<StatusTimerNode<TKey>> _nodesToAttach = [];
+
+    private readonly Comparison<NodeBase> _layoutComparison;
+    private Comparison<StatusTimerNode<TKey>> _statusComparison = null!;
 
     private bool _isInitialized;
     private bool _isDisposed;
+    private TextButtonNode? _lockButton;
+    private Vector2 _editSize;
     private bool _suppressConfigEvents;
-    private bool _isLocked = true;
 
     private Func<IReadOnlyList<StatusInfo>>? _statusProvider;
 
@@ -46,57 +55,36 @@ public class StatusTimerOverlayNode<TKey> : OverlayNode where TKey : notnull {
 
     public Vector2 CalculatedOverlaySize { get; private set; }
 
-    public bool IsLocked {
-        get => _isLocked;
-        set {
-            if (_isLocked == value) {
-                return;
-            }
-
-            _isLocked = value;
-            GlobalServices.Framework.RunOnFrameworkThread(() => {
-                if (_isDisposed) {
-                    return;
-                }
-
-                if (!_isLocked) {
-                    EnableEditMode(NodeEditMode.Move);
-                }
-                else {
-                    DisableEditMode(NodeEditMode.Move);
-                }
-            });
-        }
-    }
-
-    public bool IsPreviewEnabled {
-        get;
-        set {
-            if (field == value) {
-                return;
-            }
-
-            field = value;
-        }
-    }
+    public bool IsLocked { get; set; } = true;
+    internal bool IsPlacing { get; set; }
+    internal PreviewMode Preview { get; set; }
+    internal Action? RefreshSamples { get; set; }
 
     public StatusTimerOverlayNode(NodeKind nodeKind) {
         _nodeKind = nodeKind;
+        _layoutComparison = CompareForLayout;
         OverlayConfig = new StatusTimerOverlayConfig(nodeKind);
         OverlayConfigRegistry.Register(nodeKind, OverlayConfig);
         OverlayConfig.OnPropertyChanged += HandleConfigPropertyChanged;
 
-        _rootContainer = new ResNode() {
+        _rootContainer = new ResNode {
             IsVisible = true
         };
         _rootContainer.AttachNode(this);
 
-        _statusContainer = new HybridDirectionalFlexNode<StatusTimerNode<TKey>> {
+        _statusContainer = new HybridDirectionalFlexNode {
             IsVisible = true
         };
         _statusContainer.AttachNode(_rootContainer);
 
-        OnMoveComplete = _ => SaveConfig();
+        OnMoveComplete = _ => {
+            if (IsLocked) {
+                Position = OverlayConfig.Position;
+            }
+            else if (!IsPlacing) {
+                OverlayConfig.Position = Position;
+            }
+        };
     }
 
     public void Initialize() {
@@ -109,6 +97,7 @@ public class StatusTimerOverlayNode<TKey> : OverlayNode where TKey : notnull {
         _suppressConfigEvents = false;
 
         ApplyLayoutSettings();
+        ApplySortSettings();
         Scale = new Vector2(OverlayConfig.ScaleInt * 0.01f);
         Util.ApplyConfigProps(OverlayConfig, this);
 
@@ -117,12 +106,89 @@ public class StatusTimerOverlayNode<TKey> : OverlayNode where TKey : notnull {
 
     protected override void OnUpdate() {
         Initialize();
+        UpdateMoveFrame();
+
         if (_statusProvider != null) {
             UpdateStatuses(_statusProvider());
         }
         else {
-            _statusContainer.RecalculateLayout();
+            _statusContainer.UpdateLayout();
         }
+    }
+
+    private unsafe void UpdateMoveFrame() {
+        if (IsLocked && !EnableMoving) {
+            return;
+        }
+        var canMove = !IsLocked && IsVisible && OverlayConfig.Enabled && (NodeFlags & NodeFlags.Visible) != 0;
+        if (EnableMoving && (!canMove || Size != _editSize)) {
+            // KTK clears its drag state on mouse-up, before we detach the edit frame.
+            var input = UIInputData.Instance();
+            if (input != null && input->CursorInputs.MouseButtonHeldFlags != 0) {
+                return;
+            }
+            EnableMoving = false;
+        }
+        else if (canMove && !EnableMoving) {
+            _editSize = Size;
+            EnableMoving = true;
+        }
+
+        var stage = AtkStage.Instance();
+        if (!EnableMoving || stage == null ||
+            !TryGetLockPosition(ScreenPosition, Size, Scale.X, (Vector2)stage->ScreenSize, out var position)) {
+            _lockButton?.IsVisible = false;
+            return;
+        }
+
+        if (_lockButton == null) {
+            _lockButton = new TextButtonNode {
+                String = $"Lock {_nodeKind}",
+                Size = LockSize,
+                OnClick = () => IsLocked = true
+            };
+            _lockButton.AttachNode(this);
+        }
+        if (_lockButton.Position != position) {
+            _lockButton.Position = position;
+        }
+        _lockButton.IsVisible = true;
+    }
+
+    private static readonly Vector2 LockSize = new(128, 24);
+
+    internal static bool TryGetLockPosition(Vector2 origin, Vector2 size, float scale, Vector2 screen, out Vector2 position) {
+        position = default;
+        if (!float.IsFinite(scale) || scale <= 0) {
+            return false;
+        }
+
+        const float gap = 20;
+        var min = -origin / scale;
+        var max = (screen - origin) / scale - LockSize;
+        if (min.X > max.X || min.Y > max.Y) {
+            return false;
+        }
+        var x = Math.Clamp(size.X - LockSize.X, min.X, max.X);
+        var y = Math.Clamp(0, min.Y, max.Y);
+        var above = -gap - LockSize.Y;
+        var left = -gap - LockSize.X;
+        if (above >= min.Y && above <= max.Y) {
+            position = new Vector2(x, above);
+        }
+        else if (size.Y + gap >= min.Y && size.Y + gap <= max.Y) {
+            position = new Vector2(x, size.Y + gap);
+        }
+        else if (left >= min.X && left <= max.X) {
+            position = new Vector2(left, y);
+        }
+        else if (size.X + gap >= min.X && size.X + gap <= max.X) {
+            position = new Vector2(size.X + gap, y);
+        }
+        else {
+            return false;
+        }
+        return true;
     }
 
     public void SetNodeActionHandler(StatusTimerNode<TKey>.StatusNodeActionHandler? handler) {
@@ -149,7 +215,7 @@ public class StatusTimerOverlayNode<TKey> : OverlayNode where TKey : notnull {
         var orderChanged = SortStatusNodes();
 
         if (nodesChanged && !orderChanged) {
-            _statusContainer.RecalculateLayout();
+            _statusContainer.UpdateLayout();
         }
     }
 
@@ -161,12 +227,13 @@ public class StatusTimerOverlayNode<TKey> : OverlayNode where TKey : notnull {
 
     private bool ReconcileStatusNodes(IReadOnlyList<StatusInfo> statuses) {
         var anythingChanged = false;
-        var currentKeys = statuses
-            .Select(status => status.Key)
-            .ToHashSet();
+        _currentKeys.Clear();
+        foreach (var status in statuses) {
+            _currentKeys.Add(status.Key);
+        }
 
-        foreach (var (key, node) in _activeStatusNodes.ToList()) {
-            if (currentKeys.Contains(key)) {
+        foreach (var (key, node) in _activeStatusNodes) {
+            if (_currentKeys.Contains(key)) {
                 continue;
             }
 
@@ -176,7 +243,6 @@ public class StatusTimerOverlayNode<TKey> : OverlayNode where TKey : notnull {
             anythingChanged = true;
         }
 
-        var nodesToAttach = new List<StatusTimerNode<TKey>>();
         try {
             foreach (var status in statuses) {
                 var key = status.Key;
@@ -185,23 +251,26 @@ public class StatusTimerOverlayNode<TKey> : OverlayNode where TKey : notnull {
                     continue;
                 }
 
-                node = AcquireStatusNode(status, nodesToAttach);
+                node = AcquireStatusNode(status);
                 _activeStatusNodes[key] = node;
                 anythingChanged = true;
             }
         }
         finally {
-            if (nodesToAttach.Count != 0) {
-                _statusContainer.AddNode(nodesToAttach);
+            if (_nodesToAttach.Count != 0) {
+                try {
+                    _statusContainer.AddNode(_nodesToAttach);
+                }
+                finally {
+                    _nodesToAttach.Clear();
+                }
             }
         }
 
         return anythingChanged;
     }
 
-    private StatusTimerNode<TKey> AcquireStatusNode(
-        StatusInfo status,
-        List<StatusTimerNode<TKey>> nodesToAttach) {
+    private StatusTimerNode<TKey> AcquireStatusNode(StatusInfo status) {
         if (_inactiveStatusNodes.TryPeek(out var pooledNode)) {
             try {
                 pooledNode.ActivateStatus(status);
@@ -216,7 +285,7 @@ public class StatusTimerOverlayNode<TKey> : OverlayNode where TKey : notnull {
 
         var node = CreateStatusNode(status);
         _allStatusNodes.Add(node);
-        nodesToAttach.Add(node);
+        _nodesToAttach.Add(node);
         return node;
     }
 
@@ -238,44 +307,34 @@ public class StatusTimerOverlayNode<TKey> : OverlayNode where TKey : notnull {
         }
     }
 
-    private bool SortStatusNodes() {
-        var comparison = StatusSorter.GetNodeComparison<TKey>(
+    private void ApplySortSettings() {
+        _statusComparison = StatusSorter.GetNodeComparison<TKey>(
             OverlayConfig.PrimarySort,
             OverlayConfig.PrimarySortOrder,
             OverlayConfig.SecondarySort,
             OverlayConfig.SecondarySortOrder,
             OverlayConfig.TertiarySort,
             OverlayConfig.TertiarySortOrder);
+    }
 
-        var nodes = _statusContainer.GetNodes<StatusTimerNode<TKey>>().ToList();
-        if (nodes.Count < 2) {
-            return false;
+    private int CompareForLayout(NodeBase a, NodeBase b) {
+        if (a.IsVisible != b.IsVisible) {
+            return a.IsVisible ? -1 : 1;
         }
 
-        int CompareForLayout(StatusTimerNode<TKey> a, StatusTimerNode<TKey> b) {
-            if (a.IsVisible != b.IsVisible) {
-                return a.IsVisible ? -1 : 1;
+        return a.IsVisible ? _statusComparison((StatusTimerNode<TKey>)a, (StatusTimerNode<TKey>)b) : 0;
+    }
+
+    private bool SortStatusNodes() {
+        var nodes = _statusContainer.Nodes;
+        for (var index = 1; index < nodes.Count; index++) {
+            if (_layoutComparison(nodes[index - 1], nodes[index]) > 0) {
+                _statusContainer.ReorderNodes(_layoutComparison);
+                return true;
             }
-
-            if (!a.IsVisible) {
-                return 0;
-            }
-
-            return comparison(a, b);
         }
 
-        var sorted = nodes
-            .OrderBy(node => node, Comparer<StatusTimerNode<TKey>>.Create(CompareForLayout))
-            .ToList();
-
-        if (nodes.SequenceEqual(sorted)) {
-            return false;
-        }
-
-        _statusContainer.ReorderNodes((a, b) =>
-            CompareForLayout((StatusTimerNode<TKey>)a, (StatusTimerNode<TKey>)b));
-
-        return true;
+        return false;
     }
 
     private void HandleConfigPropertyChanged(string propertyName, bool updateNodes) {
@@ -308,6 +367,15 @@ public class StatusTimerOverlayNode<TKey> : OverlayNode where TKey : notnull {
                 ApplyLayoutSettings();
             }
 
+            if (propertyName is nameof(StatusTimerOverlayConfig.PrimarySort) or
+                nameof(StatusTimerOverlayConfig.PrimarySortOrder) or
+                nameof(StatusTimerOverlayConfig.SecondarySort) or
+                nameof(StatusTimerOverlayConfig.SecondarySortOrder) or
+                nameof(StatusTimerOverlayConfig.TertiarySort) or
+                nameof(StatusTimerOverlayConfig.TertiarySortOrder)) {
+                ApplySortSettings();
+            }
+
             if (updateNodes) {
                 UpdateAllNodesDisplay(propertyName);
             }
@@ -322,18 +390,10 @@ public class StatusTimerOverlayNode<TKey> : OverlayNode where TKey : notnull {
         _rootContainer.Size = CalculatedOverlaySize;
         Size = CalculatedOverlaySize;
 
-        _statusContainer.Width = CalculatedOverlaySize.X;
-        _statusContainer.Height = CalculatedOverlaySize.Y;
-        _statusContainer.HorizontalPadding = OverlayConfig.StatusHorizontalPadding;
-        _statusContainer.VerticalPadding = OverlayConfig.StatusVerticalPadding;
-        _statusContainer.ItemsPerLine = Math.Max(1, OverlayConfig.ItemsPerLine);
-        _statusContainer.FillRowsFirst = OverlayConfig.FillRowsFirst;
-        _statusContainer.GrowDirection = (FlexGrowDirection)OverlayConfig.GrowDirection;
-
         foreach (var node in _allStatusNodes) {
-            node.Width = OverlayConfig.RowWidth;
-            node.Height = OverlayConfig.RowHeight;
+            node.Size = new Vector2(OverlayConfig.RowWidth, OverlayConfig.RowHeight);
         }
+        _statusContainer.ApplySettings(OverlayConfig, CalculatedOverlaySize);
     }
 
     private void LoadConfig() {
@@ -395,9 +455,11 @@ public class StatusTimerOverlayNode<TKey> : OverlayNode where TKey : notnull {
         OverlayConfig = config;
         OverlayConfig.OnPropertyChanged += HandleConfigPropertyChanged;
         OverlayConfigRegistry.Register(_nodeKind, OverlayConfig);
-        IsPreviewEnabled = false;
+        Preview = PreviewMode.Live;
+        IsPlacing = false;
         IsLocked = true;
         ApplyLayoutSettings();
+        ApplySortSettings();
         Scale = new Vector2(OverlayConfig.ScaleInt * 0.01f);
         Util.ApplyConfigProps(OverlayConfig, this);
     }
@@ -412,6 +474,7 @@ public class StatusTimerOverlayNode<TKey> : OverlayNode where TKey : notnull {
         OverlayConfig.OnPropertyChanged -= HandleConfigPropertyChanged;
         SetNodeActionHandler(null);
         _statusProvider = null;
+        RefreshSamples = null;
 
         base.Dispose(isNativeDestructor);
 

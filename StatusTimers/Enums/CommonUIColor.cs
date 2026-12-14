@@ -1,5 +1,5 @@
 using Dalamud.Interface;
-using KamiToolKit.Classes;
+using KamiToolKit.UI;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Numerics;

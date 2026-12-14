@@ -1,9 +1,9 @@
 using Dalamud.Interface;
-using KamiToolKit.Enums;
+using KamiToolKit.Core.Enums;
+using KamiToolKit.UI.Nodes;
 using System.Drawing;
 using System.IO;
 using System.Numerics;
-using KamiToolKit.Nodes;
 using GlobalServices = StatusTimers.Services.Services;
 
 namespace StatusTimers.Nodes.FunctionalNodes;
@@ -13,8 +13,6 @@ public class ColorPreviewNode : ResNode
     private readonly ColorImageNode _colorBackground;
     private readonly ImGuiImageNode _alphaLayer;
     private readonly ColorImageNode _colorForeground;
-
-    private bool _isDisposed;
 
     public ColorPreviewNode()
     {
@@ -69,42 +67,25 @@ public class ColorPreviewNode : ResNode
     private void UpdateLayout()
     {
         const float backgroundPadding = 6f;
-        const float alphaPadding = 8f;
-        const float foregroundPadding = 8f;
+        const float outline = 2f;
 
         var bgSize = base.Size - new Vector2(backgroundPadding * 2f);
-        var alphaSize = base.Size - new Vector2(alphaPadding * 2f);
-        var fgSize = base.Size - new Vector2(foregroundPadding * 2f);
+        var fillSize = bgSize - new Vector2(outline * 2f);
+        var fillPosition = new Vector2(outline, backgroundPadding + outline);
 
         _colorBackground.Size = bgSize;
-        _colorBackground.Position = new Vector2(backgroundPadding, backgroundPadding);
+        _colorBackground.Position = new Vector2(0, backgroundPadding);
 
-        _alphaLayer.Size = alphaSize;
-        _alphaLayer.Position = new Vector2(alphaPadding, alphaPadding);
+        _alphaLayer.Size = fillSize;
+        _alphaLayer.Position = fillPosition;
 
-        _colorForeground.Size = fgSize;
-        _colorForeground.Position = new Vector2(foregroundPadding, foregroundPadding);
+        _colorForeground.Size = fillSize;
+        _colorForeground.Position = fillPosition;
     }
 
     private static string GetAlphaTexturePath()
     {
         var baseDir = GlobalServices.PluginInterface.AssemblyLocation.Directory!.FullName;
         return Path.Combine(baseDir, "Media", "Textures", "alpha_background.png");
-    }
-
-    protected override void Dispose(bool isNativeDestructor)
-    {
-        if (_isDisposed)
-        {
-            base.Dispose(isNativeDestructor);
-            return;
-        }
-
-        _isDisposed = true;
-        _colorBackground.Dispose();
-        _alphaLayer.Dispose();
-        _colorForeground.Dispose();
-
-        base.Dispose(isNativeDestructor);
     }
 }
