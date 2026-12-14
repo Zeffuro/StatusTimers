@@ -13,24 +13,28 @@ using StatusTimers.Models;
 using StatusTimers.Nodes.LayoutNodes;
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
 using GlobalServices = StatusTimers.Services.Services;
 
 namespace StatusTimers.Windows;
 
-public class ConfigurationWindow(OverlayManager overlayManager) : NativeAddon {
+public class ConfigurationWindow : NativeAddon {
     private const string ProfilesTab = "Profiles";
     private const string AssignmentsTab = "Assignments";
 
-    private static readonly IReadOnlyDictionary<FilterMode, string> FilterModes = new Dictionary<FilterMode, string> {
-        [FilterMode.Blacklist] = "Blacklist",
-        [FilterMode.Whitelist] = "Whitelist",
+    private static readonly Dictionary<bool, string> FilterModes = new() {
+        { true, "Blacklist" },
+        { false, "Whitelist" }
     };
 
     private readonly Dictionary<string, ScrollingNode<VerticalListNode>> _pages = new();
     private readonly Dictionary<string, float> _scrollPositions = new();
     private string _selectedTab = ProfilesTab;
+    private readonly OverlayManager overlayManager;
+    private readonly OverlayPreviewAddon _preview;
+    private readonly Dictionary<NodeKind, CheckboxNode> _locks = [];
     private CancellationTokenSource? _filterEditorCancellation;
     private Task? _filterEditorTask;
     private bool _rebuildRequested;
@@ -38,12 +42,30 @@ public class ConfigurationWindow(OverlayManager overlayManager) : NativeAddon {
     private bool _disposing;
     private bool _shown;
 
+    public ConfigurationWindow(OverlayManager manager) {
+        overlayManager = manager;
+        _preview = new OverlayPreviewAddon(this, manager) {
+            InternalName = "StatusTimersPreview",
+            Title = "Preview",
+            Size = new Vector2(388, 254)
+        };
+    }
+
     public void RequestRebuild() => _rebuildRequested = true;
+
+    internal void StopPreview() => _preview.Stop();
+
+    internal void CloseForSetup() {
+        _reopening = false;
+        _rebuildRequested = false;
+        StopPreview();
+        Close();
+    }
 
     public void ToggleWindow() {
         if (_reopening) {
             _reopening = false;
-            EndPreview();
+            StopPreview();
             return;
         }
         Toggle();
@@ -51,7 +73,18 @@ public class ConfigurationWindow(OverlayManager overlayManager) : NativeAddon {
 
     protected override void OnSetup(AtkUnitBase* addon, Span<AtkValue> atkValueSpan) {
         _rebuildRequested = false;
-        NativeUiBuilder.Create(ContentSize, ContentStartPosition, builder => builder
+        const float headerY = 7;
+        var headerHeight = ContentStartPosition.Y - headerY;
+        var start = new Vector2(ContentStartPosition.X, headerY);
+        NativeUiBuilder.Create(ContentSize + new Vector2(0, headerHeight), start, builder => builder
+            .HorizontalList(row => row
+                .Spacer(30)
+                .TextButton("Preview", _preview.TogglePreview, button => button.Width = 108),
+                row => {
+                    row.FitHeight = false;
+                    row.Height = headerHeight;
+                    row.Alignment = HorizontalListAnchor.Right;
+                })
             .TabbedContent(BuildTabs, out var tabs, config => config.LayoutFill = LayoutFill.Both)
             .BuildAction(_ => tabs.SelectTab(_selectedTab))
         ).AttachNode(this);
@@ -69,6 +102,11 @@ public class ConfigurationWindow(OverlayManager overlayManager) : NativeAddon {
         }
 
         if (!_rebuildRequested) {
+            foreach (var (kind, checkbox) in _locks) {
+                if (overlayManager.GetOverlay(kind) is { } overlay && checkbox.IsChecked != overlay.IsLocked) {
+                    checkbox.SetValueSilent(overlay.IsLocked);
+                }
+            }
             return;
         }
 
@@ -87,12 +125,13 @@ public class ConfigurationWindow(OverlayManager overlayManager) : NativeAddon {
         _shown = false;
         ClosePopups();
         if (!_reopening) {
-            EndPreview();
+            StopPreview();
         }
     }
 
     protected override void OnFinalize(AtkUnitBase* addon) {
         _shown = false;
+        _locks.Clear();
         _pages.Clear();
         if (!_reopening) {
             _scrollPositions.Clear();
@@ -107,32 +146,22 @@ public class ConfigurationWindow(OverlayManager overlayManager) : NativeAddon {
         }, delayTicks: 1);
     }
 
-    private void EndPreview() {
-        foreach (var kind in Enum.GetValues<NodeKind>()) {
-            if (overlayManager.GetOverlay(kind) is { } overlay) {
-                overlay.IsPreviewEnabled = false;
-                overlay.IsLocked = true;
-            }
-        }
-    }
-
     private void BuildTabs(TabbedContentBuilder tabs) {
-        AddTab(ProfilesTab, 6, (content, _) => content.AddNode(ProfileSettings.Create(overlayManager)));
-        AddTab(AssignmentsTab, 6, (content, page) => content.AddNode(
-            AssignmentSettings.Create(overlayManager, () => RefreshPage(page()))));
+        AddTab(ProfilesTab, 6, content => content.AddNode(ProfileSettings.Create(overlayManager)));
+        AddTab(AssignmentsTab, 6, content => content.AddNode(
+            AssignmentSettings.Create(overlayManager, () => RefreshPage(_pages[AssignmentsTab]))));
         foreach (var kind in Enum.GetValues<NodeKind>()) {
-            AddTab(kind.ToString(), 3, (content, page) => BuildOverlayPage(content, kind, page));
+            AddTab(kind.ToString(), 3, content => BuildOverlayPage(content, kind));
         }
 
-        void AddTab(string name, float spacing, Action<NodeBuilder, Func<ScrollingNode<VerticalListNode>>> buildPage) {
+        void AddTab(string name, float spacing, Action<NodeBuilder> buildPage) {
             tabs.AddTab(name, tab => {
-                ScrollingNode<VerticalListNode> page = null!;
                 tab.Scrolling(content => {
                     var list = (VerticalListNode)content.Build();
                     list.StretchWidth = false;
                     list.ItemSpacing = spacing;
-                    buildPage(content, () => page);
-                }, out page, scrolling => scrolling.ScrollSpeed = 50);
+                    buildPage(content);
+                }, out var page, scrolling => scrolling.ScrollSpeed = 50);
                 _pages.Add(name, page);
                 RefreshPage(page);
                 RestoreScroll(name, page);
@@ -159,7 +188,7 @@ public class ConfigurationWindow(OverlayManager overlayManager) : NativeAddon {
         page.UpdateLayout();
     }
 
-    private void BuildOverlayPage(NodeBuilder content, NodeKind kind, Func<ScrollingNode<VerticalListNode>> getPage) {
+    private void BuildOverlayPage(NodeBuilder content, NodeKind kind) {
         if (overlayManager.GetOverlay(kind) is not { } overlay) {
             return;
         }
@@ -170,7 +199,7 @@ public class ConfigurationWindow(OverlayManager overlayManager) : NativeAddon {
         VerticalListNode settings = null!;
 
         void Refresh(Action change) {
-            var page = getPage();
+            var page = _pages[kind.ToString()];
             using var visibility = new LayoutVisibilityScope(page.ContentNode);
             change();
             settings.UpdateLayout();
@@ -180,54 +209,44 @@ public class ConfigurationWindow(OverlayManager overlayManager) : NativeAddon {
 
         content
             .AddNode(OverlayActions.Create(overlayManager, kind, width))
-            .AddNode(SettingsControls.OverlayCheckbox("Enabled", config.Enabled, enabled => Refresh(() => {
+            .OverlayCheckbox("Enabled", config.Enabled, enabled => Refresh(() => {
                 config.Enabled = enabled;
                 overlay.IsVisible = enabled;
+                if (!enabled) {
+                    overlay.IsLocked = true;
+                    overlay.Preview = PreviewMode.Live;
+                }
                 settings.IsVisible = enabled;
-            })))
-            .VerticalList(group => {
-                var list = (VerticalListNode)group.Build();
-                list.Width = width;
-                list.StretchWidth = false;
-                list.FitContents = true;
-                list.LayoutFill = LayoutFill.Disabled;
-                list.ItemSpacing = 3;
-                list.IsVisible = config.Enabled;
-                BuildOverlaySettings(group, overlay, kind, Refresh);
-            }, out settings);
+            }))
+            .SettingsGroup(width, group => BuildOverlaySettings(group, overlay, kind, Refresh), out settings);
+        settings.IsVisible = config.Enabled;
     }
 
     private void BuildOverlaySettings(NodeBuilder builder, StatusTimerOverlayNode<StatusKey> overlay, NodeKind kind,
         Action<Action> refresh) {
         var config = overlay.OverlayConfig;
         var defaults = new StatusTimerOverlayConfig(kind);
-        VerticalListNode? timerFormat = null;
+        builder.BuildVisualSettings(overlay, checkbox => _locks[kind] = checkbox);
 
-        builder.Spacer(10)
-            .BuildVisualSettings(overlay)
-            .BuildAction(Part("background", config.Background, defaults.Background, nameof(config.Background)))
-            .BuildAction(Part("icon", config.Icon, defaults.Icon, nameof(config.Icon)))
-            .BuildAction(Part("status name", config.Name, defaults.Name, nameof(config.Name)))
-            .BuildAction(Part("time remaining", config.Timer, defaults.Timer, nameof(config.Timer), () =>
-                timerFormat?.IsVisible = config.Timer.IsVisible))
-            .BuildTimerFormat(config, out timerFormat)
-            .BuildAction(Part("progressbar", config.Progress, defaults.Progress, nameof(config.Progress)));
+        Part("background", config.Background, defaults.Background, nameof(config.Background));
+        Part("icon", config.Icon, defaults.Icon, nameof(config.Icon));
+        Part("status name", config.Name, defaults.Name, nameof(config.Name));
+        Part("time remaining", config.Timer, defaults.Timer, nameof(config.Timer), list => list.BuildTimerFormat(config));
+        Part("progressbar", config.Progress, defaults.Progress, nameof(config.Progress));
 
         if (kind == NodeKind.MultiDoT) {
-            builder.BuildAction(Part("enemy name", config.Actor, defaults.Actor, nameof(config.Actor)))
-                .AddNode(SettingsControls.OverlayCheckbox("Show enemy letter", config.ShowActorLetter,
-                    value => config.ShowActorLetter = value));
+            Part("enemy name", config.Actor, defaults.Actor, nameof(config.Actor));
+            builder.OverlayCheckbox("Show enemy letter", config.ShowActorLetter, value => config.ShowActorLetter = value);
         }
 
-        builder.Spacer(10)
-            .BuildFunctionalSettings(config, kind)
-            .BuildSortingSettings(config, kind)
-            .BuildAction(content => BuildFilterSettings(content, overlay, refresh));
+        builder.BuildFunctionalSettings(config, kind)
+            .BuildSortingSettings(config, kind);
+        BuildFilterSettings(builder, overlay, refresh);
 
-        Action<NodeBuilder> Part(string label, StatusTimerOverlayConfig.NodePartConfig part,
-            StatusTimerOverlayConfig.NodePartConfig defaultPart, string property, Action? onVisibilityChanged = null) =>
-            content => content.BuildNodePart(label, part, defaultPart, overlayManager,
-                () => config.Notify(property, updateNodes: true), refresh, onVisibilityChanged);
+        void Part(string label, StatusTimerOverlayConfig.NodePartConfig part,
+            StatusTimerOverlayConfig.NodePartConfig defaultPart, string property, Action<NodeBuilder>? extra = null) =>
+            builder.BuildNodePart(label, part, defaultPart, overlayManager,
+                () => config.Notify(property, updateNodes: true), refresh, extra);
     }
 
     private void BuildFilterSettings(NodeBuilder builder, StatusTimerOverlayNode<StatusKey> overlay, Action<Action> refresh) {
@@ -247,11 +266,10 @@ public class ConfigurationWindow(OverlayManager overlayManager) : NativeAddon {
                     section.Build().UpdateLayout();
                 }))
                 .VerticalList(group => group
-                    .ChoiceRow("Mode", FilterModes, config.FilterIsBlacklist ? FilterMode.Blacklist : FilterMode.Whitelist,
-                        value => {
-                            _filterEditorCancellation?.Cancel();
-                            config.FilterIsBlacklist = value == FilterMode.Blacklist;
-                        })
+                    .ChoiceRow("Mode", FilterModes, config.FilterIsBlacklist, blacklist => {
+                        _filterEditorCancellation?.Cancel();
+                        config.FilterIsBlacklist = blacklist;
+                    })
                     .SettingRow("Filter List", editor => editor
                         .TextButton(FilterButtonLabel(config), () => OpenFilterEditor(overlay, config, editButton), out editButton)),
                     out controls, group => {
@@ -309,7 +327,7 @@ public class ConfigurationWindow(OverlayManager overlayManager) : NativeAddon {
         }
     }
 
-    private static void CollapseDropdowns(NodeBase node) {
+    internal static void CollapseDropdowns(NodeBase node) {
         if (node is ICollapsible collapsible && node is not CollapsingHeaderNode) {
             collapsible.Collapse(false);
         }
@@ -329,12 +347,8 @@ public class ConfigurationWindow(OverlayManager overlayManager) : NativeAddon {
         if (_filterEditorTask != null) {
             await _filterEditorTask;
         }
+        await _preview.DisposeAsync();
         await base.DisposeAsync();
-    }
-
-    private enum FilterMode {
-        Blacklist,
-        Whitelist,
     }
 
     private sealed class LayoutVisibilityScope : IDisposable {

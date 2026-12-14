@@ -1,8 +1,9 @@
 using KamiToolKit.Controls.Builders;
-using KamiToolKit.UI.Nodes;
+using KamiToolKit.UI.Nodes.Components;
 using StatusTimers.Enums;
 using StatusTimers.Models;
 using StatusTimers.Windows;
+using System;
 using System.Collections.Generic;
 
 namespace StatusTimers.Nodes.LayoutNodes;
@@ -15,18 +16,15 @@ internal static class VisualSettings {
         { GrowDirection.UpLeft, "Up and Left" }
     };
 
-    public static NodeBuilder BuildVisualSettings(this NodeBuilder builder, StatusTimerOverlayNode<StatusKey> overlay) {
+    public static NodeBuilder BuildVisualSettings(this NodeBuilder builder, StatusTimerOverlayNode<StatusKey> overlay,
+        Action<CheckboxNode> registerLock) {
         var config = overlay.OverlayConfig;
-        TextNode? perLineLabel = null;
         return builder
             .SectionHeading("Visual Settings")
             .Spacer(4)
             .Indent(list => list
-                .SettingsRow([0.52f, 0.48f],
-                    left => left.SettingCheckbox("Locked", overlay.IsLocked, value => overlay.IsLocked = value,
-                        "When locked, the overlay cannot be moved."),
-                    right => right.SettingCheckbox("Preview Mode", overlay.IsPreviewEnabled, value => overlay.IsPreviewEnabled = value,
-                        "When enabled, will show random statuses to test with."))
+                .SettingCheckbox("Locked", overlay.IsLocked, value => overlay.IsLocked = value, out var locked)
+                .BuildAction(_ => registerLock(locked))
                 .NumberPair("Container Width", config.RowWidth, value => config.RowWidth = value,
                     "Container Height", config.RowHeight, value => config.RowHeight = value, allowNegative: false)
                 .NumberPair("Horizontal Padding", config.StatusHorizontalPadding, value => config.StatusHorizontalPadding = value,
@@ -35,12 +33,12 @@ internal static class VisualSettings {
                     control => control.IntSlider(config.ScaleInt, 5, 200, value => config.ScaleInt = value, slider => slider.Step = 5))
                 .SettingRow($"Statuses per {(config.FillRowsFirst ? "row" : "column")}",
                     control => control.IntSlider(config.ItemsPerLine, 1, 30, value => config.ItemsPerLine = value),
-                    out perLineLabel)
+                    out _, out var perLineLabel)
                 .SettingRow("Max statuses displayed",
                     control => control.IntSlider(config.MaxStatuses, 1, 30, value => config.MaxStatuses = value))
                 .SettingCheckbox("Fill columns first", !config.FillRowsFirst, value => {
                     config.FillRowsFirst = !value;
-                    perLineLabel?.String = $"Statuses per {(value ? "column" : "row")}";
+                    perLineLabel.String = $"Statuses per {(value ? "column" : "row")}";
                 })
                 .ChoiceRow("Grow direction", Directions, config.GrowDirection, value => config.GrowDirection = value)
                 .SettingCheckbox("Animations enabled", config.AnimationsEnabled, value => config.AnimationsEnabled = value));

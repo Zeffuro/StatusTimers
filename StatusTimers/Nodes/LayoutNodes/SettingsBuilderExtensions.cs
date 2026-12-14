@@ -1,11 +1,13 @@
-using FFXIVClientStructs.FFXIV.Component.GUI;
 using KamiToolKit.Controls.Builders;
 using KamiToolKit.Core.Enums;
+using KamiToolKit.Core.Interfaces.Nodes;
 using KamiToolKit.Core.Primitives;
 using KamiToolKit.UI.Nodes;
 using KamiToolKit.UI.Nodes.Layout;
 using StatusTimers.Helpers;
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 
 namespace StatusTimers.Nodes.LayoutNodes;
@@ -15,25 +17,31 @@ internal static class SettingsBuilderExtensions {
     internal const float RowHeight = 24;
 
     public static NodeBuilder SectionHeading(this NodeBuilder builder, string label) =>
-        builder.Text(label, text => {
+        builder.Spacer(10).Text(label, text => {
+            StyleLabel(text);
             ((TextNode)text).Size = new Vector2(120, TextStyles.Header.Height);
-            text.FontSize = TextStyles.Defaults.FontSize;
             text.TextColor = TextStyles.Header.TextColor;
-            text.TextOutlineColor = TextStyles.Defaults.OutlineColor;
-            text.TextFlags = TextStyles.Defaults.Flags;
         });
 
     public static NodeBuilder Indent(this NodeBuilder builder, Action<NodeBuilder> build) =>
         builder.Indent(build, out _);
 
-    public static NodeBuilder Indent(this NodeBuilder builder, Action<NodeBuilder> build, out VerticalListNode group) {
-        var column = new NodeBuilder<IndentedSettingsListNode>();
-        group = column.Build();
-        group.Width = builder.Build().Width;
-        group.LayoutFill = LayoutFill.Disabled;
-        group.StretchWidth = false;
-        group.FitContents = true;
-        group.ItemSpacing = 2;
+    public static NodeBuilder Indent(this NodeBuilder builder, Action<NodeBuilder> build, out VerticalListNode group) =>
+        builder.SettingsGroup(builder.Build().Width, build, out group, indented: true);
+
+    public static NodeBuilder SettingsGroup(this NodeBuilder builder, float width, Action<NodeBuilder> build,
+        out VerticalListNode group, bool indented = false) {
+        var column = new NodeBuilder<SettingsList>();
+        var list = column.Build();
+        list.Width = width;
+        list.LayoutFill = LayoutFill.Disabled;
+        list.StretchWidth = false;
+        list.FitContents = true;
+        list.ItemSpacing = indented ? 2 : 3;
+        if (indented) {
+            list.Alignment = VerticalListAlignment.Right;
+        }
+        group = list;
         build(column);
         return builder.AddNode(group);
     }
@@ -41,12 +49,9 @@ internal static class SettingsBuilderExtensions {
     public static NodeBuilder SettingsRow(this NodeBuilder builder, float[] widths, params Action<NodeBuilder>[] columns) =>
         builder.SettingsRow(widths, RowHeight, columns);
 
-    public static NodeBuilder ControlRow(this NodeBuilder builder, float height, Action<NodeBuilder> controls,
-        float spacing = 0, float leadingSpace = 0) =>
+    public static NodeBuilder ControlRow(this NodeBuilder builder, Action<NodeBuilder> controls, float height = 28) =>
         builder.HorizontalList(row => {
-            var layout = row.Build();
-            layout.ItemSpacing = spacing;
-            layout.FirstItemSpacing = leadingSpace;
+            row.Build().ItemSpacing = 6;
             controls(row);
         }, layout => {
             layout.FitHeight = false;
@@ -73,55 +78,51 @@ internal static class SettingsBuilderExtensions {
     public static NodeBuilder SettingRow(this NodeBuilder builder, string label, Action<NodeBuilder> control, float height = RowHeight) =>
         builder.SettingRow(label, control, out _, out _, height);
 
-    public static NodeBuilder SettingRow(this NodeBuilder builder, string label, Action<NodeBuilder> control,
-        out TextNode caption, float height = RowHeight) =>
-        builder.SettingRow(label, control, out _, out caption, height);
-
-    internal static NodeBuilder SettingRow(this NodeBuilder builder, string label, NodeBase control, out RatioSplitNode row, float height) =>
-        builder.SettingRow(label, column => column.ControlRow(height, list => list.AddNode(control)),
-            out row, out _, height);
+    internal static NodeBuilder FixedSettingRow(this NodeBuilder builder, string label, Action<NodeBuilder> control,
+        out RatioSplitNode row, float height = RowHeight) =>
+        builder.SettingRow(label, column => {
+            ((IVerticalListNode)column.Build()).StretchWidth = false;
+            control(column);
+        }, out row, out _, height);
 
     internal static NodeBuilder SettingRow(this NodeBuilder builder, string label, Action<NodeBuilder> control,
-        out RatioSplitNode row, out TextNode caption, float height) {
-        var text = CreateLabel(label, height);
+        out RatioSplitNode row, out TextNode caption, float height = RowHeight) {
+        TextNode text = null!;
+        builder.SettingsRow([LabelRatio, 1 - LabelRatio], height, out row,
+            column => column.SettingLabel(label, out text, height), control);
         caption = text;
-        return builder.SettingsRow([LabelRatio, 1 - LabelRatio], height, out row,
-            column => column.AddNode(text), control);
+        return builder;
     }
 
     public static NodeBuilder SettingLabel(this NodeBuilder builder, string label, float height = RowHeight) =>
         builder.SettingLabel(label, out _, height);
 
-    public static NodeBuilder SettingLabel(this NodeBuilder builder, string label, out TextNode node, float height = RowHeight) {
-        node = CreateLabel(label, height);
-        return builder.AddNode(node);
+    public static NodeBuilder SettingLabel(this NodeBuilder builder, string label, out TextNode node, float height = RowHeight) =>
+        builder.Text(label, out node, text => {
+            StyleLabel(text);
+            ((TextNode)text).Height = height;
+            text.TextColor = TextStyles.OptionLabel.TextColor;
+        });
+
+    private static void StyleLabel(ITextNode text) {
+        text.FontSize = TextStyles.Defaults.FontSize;
+        text.TextOutlineColor = TextStyles.Defaults.OutlineColor;
+        text.TextFlags = TextStyles.Defaults.Flags;
     }
 
-    private static TextNode CreateLabel(string label, float height) => new() {
-        String = label,
-        Height = height,
-        FontSize = TextStyles.Defaults.FontSize,
-        TextColor = TextStyles.OptionLabel.TextColor,
-        TextOutlineColor = TextStyles.Defaults.OutlineColor,
-        TextFlags = TextStyles.Defaults.Flags,
-        AlignmentType = AlignmentType.Left,
-    };
-
-    private sealed class IndentedSettingsListNode : VerticalListNode {
+    private sealed class SettingsList : VerticalListNode {
         private const float Indentation = 18;
 
+        public override IEnumerable<NodeBase> NavigationChildren =>
+            IsVisible ? Nodes.Where(node => node.IsVisible) : [];
+
         protected override void OnUpdateSizes() {
-            foreach (var node in Nodes) {
-                node.Width = Math.Max(0, Width - Indentation);
+            if (Alignment == VerticalListAlignment.Right) {
+                foreach (var node in Nodes) {
+                    node.Width = Math.Max(0, Width - Indentation);
+                }
             }
             base.OnUpdateSizes();
-        }
-
-        protected override void OnUpdateLayout() {
-            base.OnUpdateLayout();
-            foreach (var node in Nodes) {
-                node.X = Indentation;
-            }
         }
     }
 }

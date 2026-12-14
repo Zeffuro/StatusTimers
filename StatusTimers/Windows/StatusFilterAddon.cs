@@ -9,6 +9,7 @@ using StatusTimers.Nodes.FunctionalNodes;
 using StatusTimers.Nodes.LayoutNodes;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
 using System.Numerics;
@@ -22,6 +23,7 @@ namespace StatusTimers.Windows;
 internal sealed class StatusFilterAddon : AbstractModalAddon<HashSet<uint>> {
     private const int MinimumSearchLength = 2;
     private const int MaxSearchResults = 50;
+    private static readonly float[] Columns = [0.48f, 0.04f, 0.48f];
 
     private static readonly Lazy<Task<Dictionary<uint, FilterStatus>>> StatusIndex = new(() => Task.Run(() =>
         GlobalServices.DataManager.GetExcelSheet<LuminaStatus>()
@@ -38,6 +40,7 @@ internal sealed class StatusFilterAddon : AbstractModalAddon<HashSet<uint>> {
     private bool _refreshSelected = true;
     private bool _resetSearchScroll;
 
+    [SetsRequiredMembers]
     private StatusFilterAddon(bool blacklist, HashSet<uint> filter, Dictionary<uint, FilterStatus> statuses) {
         InternalName = "StatusTimerFilterList";
         Title = blacklist ? "Blacklist" : "Whitelist";
@@ -62,28 +65,26 @@ internal sealed class StatusFilterAddon : AbstractModalAddon<HashSet<uint>> {
     protected override void OnSetup(AtkUnitBase* addon, Span<AtkValue> atkValueSpan) {
         NativeUiBuilder.Create(ContentSize, ContentStartPosition, builder => builder
             .Spacer(4)
-            .SettingsRow([0.48f, 0.04f, 0.48f], 30,
-                search => search
-                    .Search(text => SetSearch(text.ToString()), out var inputNode, configure: input => {
-                        input.PlaceholderString = "Search by name or ID";
-                    })
-                    .BuildAction(_ => inputNode.TextLimitsNode.Scale = Vector2.Zero),
+            .SettingsRow(Columns, 30,
+                search => {
+                    search.Search(text => SetSearch(text.ToString()), out var input,
+                        configure: field => field.PlaceholderString = "Search by name or ID");
+                    input.TextLimitsNode.Scale = Vector2.Zero;
+                },
                 _ => { },
-                filter => filter.HorizontalList(toolbar => toolbar
-                    .SettingLabel("Filter List", out var label)
-                    .BuildAction(_ => {
-                        label.LayoutFill = LayoutFill.Horizontal;
-                        label.Height = 30;
-                    })
-                    .ClipboardButton("upload.png", "Export Filter List",
-                        () => FilterListHelper.TryExportFilterListToClipboard(_filter))
-                    .Spacer(4)
-                    .ClipboardButton("download.png", "Import Filter List (hold Shift)", ImportFilter), toolbar => {
-                        toolbar.Height = 30;
-                        toolbar.FitHeight = false;
-                    }))
+                filter => filter.HorizontalList(toolbar => {
+                    toolbar.SettingLabel("Filter List", out var label, 30);
+                    label.LayoutFill = LayoutFill.Horizontal;
+                    toolbar.ClipboardButton("upload.png", "Export Filter List",
+                            () => FilterListHelper.TryExportFilterListToClipboard(_filter))
+                        .Spacer(4)
+                        .ClipboardButton("download.png", "Import Filter List (hold Shift)", ImportFilter);
+                }, toolbar => {
+                    toolbar.Height = 30;
+                    toolbar.FitHeight = false;
+                }))
             .Spacer(6)
-            .SettingsRow([0.48f, 0.04f, 0.48f], 320,
+            .SettingsRow(Columns, 320,
                 available => available.List([],
                     (_, status) => ChangeFilter(status.Id, add: true), out _available,
                     list => ConfigureList(list, remove: false)),

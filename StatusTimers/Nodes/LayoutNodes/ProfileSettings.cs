@@ -11,57 +11,70 @@ using StatusTimers.Helpers;
 using StatusTimers.Windows;
 using System;
 using System.Linq;
+using System.Numerics;
 using GlobalServices = StatusTimers.Services.Services;
 
 namespace StatusTimers.Nodes.LayoutNodes;
 
 internal static class ProfileSettings {
-    public static VerticalListNode Create(OverlayManager manager) {
+    internal static NodeBuilder<VerticalListNode> CreatePage(OverlayManager manager, float spacing) {
         var builder = new NodeBuilder<VerticalListNode>();
         var layout = builder.Build();
         layout.Width = 600;
         layout.FitContents = true;
-        layout.ItemSpacing = 6;
+        layout.ItemSpacing = spacing;
         layout.LayoutFill = LayoutFill.Disabled;
-        PopulateProfiles(builder, manager);
-        return layout;
-    }
-
-    private static void PopulateProfiles(NodeBuilder builder, OverlayManager manager) {
         builder.ProfileText($"Active profile: {manager.ActiveProfile}");
         if (!manager.ProfilesAvailable) {
-            builder.ProfileError(manager.ProfileError);
-            return;
+            builder.ProfileText(manager.ProfileError, out var error);
+            error.Height = 80;
+            layout.UpdateLayout();
+        }
+        return builder;
+    }
+
+    public static VerticalListNode Create(OverlayManager manager) {
+        var builder = CreatePage(manager, 6);
+        if (!manager.ProfilesAvailable) {
+            return builder.Build();
         }
 
         var selected = manager.ActiveProfile;
         var preset = BuiltInPresetCatalog.All[0];
-        TextInputNode name = null!;
         TextNode description = null!;
 
         builder
             .ProfileText("Changes are saved automatically.")
-            .ProfileRow(row => row
-                .Combo(manager.ProfileNames.ToList(), selected, value => selected = value, value => value, ProfileCombo)
-                .ProfileButton("Load", 92, () => ImportExportResetHelper.Run(() => manager.SwitchProfile(selected)))
-                .ProfileButton("Delete", 92, () => WithShift(() => manager.DeleteProfile(selected)),
-                    "Delete profile\n(hold shift to confirm)"))
+            .ControlRow(row => {
+                row.Combo(manager.ProfileNames.ToList(), selected, static _ => { }, value => value, out var profiles, ProfileCombo)
+                    .TextButton("Load", () => ImportExportResetHelper.Run(() => manager.SwitchProfile(selected)), out var load)
+                    .TextButton("Delete", () => WithShift(() => manager.DeleteProfile(selected)), out var delete);
+
+                load.Size = delete.Size = new Vector2(92, 28);
+                load.IsEnabled = delete.IsEnabled = false;
+                delete.TextTooltip = "Hold Shift to delete this profile.";
+                profiles.OnOptionSelected = value => {
+                    selected = value;
+                    load.IsEnabled = delete.IsEnabled = !value.Equals(manager.ActiveProfile, StringComparison.OrdinalIgnoreCase);
+                };
+            })
             .ProfileText("Profile name")
-            .ProfileRow(row => row
-                .AddNode(name = new TextInputNode { String = string.Empty, Width = 260, Height = 28 })
+            .ControlRow(row => row
+                .ProfileNameInput(out var name, 260)
                 .ProfileButton("Save As", 92, () => ImportExportResetHelper.Run(() => manager.SaveProfile(name.String.ToString())))
                 .ProfileButton("Rename", 92, () => ImportExportResetHelper.Run(() => manager.RenameProfile(selected, name.String.ToString()))))
             .SectionHeading("Presets")
-            .ProfileRow(row => row
-                .Combo(BuiltInPresetCatalog.All.Select(item => item.Name).ToList(), preset.Name, value => {
-                    preset = BuiltInPresetCatalog.All.First(item => item.Name == value);
+            .ControlRow(row => row
+                .Combo(BuiltInPresetCatalog.All.ToList(), preset, value => {
+                    preset = value;
                     description.String = preset.Description;
-                }, value => value, ProfileCombo)
+                }, item => item.Name, ProfileCombo)
                 .ProfileButton("Create Profile", 140, () => ImportExportResetHelper.Run(() => manager.ApplyPreset(preset.Id)),
-                    "Creates a new profile using this preset. Keeps filters."))
+                    "Keeps your filters.")
+                .ProfileButton("Setup", 100, manager.OpenSetup))
             .ProfileText(preset.Description, out description)
             .SectionHeading("Import / Export")
-            .ProfileRow(row => row
+            .ControlRow(row => row
                 .ProfileButton("Export Profile", 140, () => ImportExportResetHelper.Run(() => {
                     ImGui.SetClipboardText(manager.ExportProfile());
                     return "Profile exported to clipboard.";
@@ -69,22 +82,14 @@ internal static class ProfileSettings {
                 .ProfileButton("Import Profile", 140, () => WithShift(() => manager.ImportProfile(ImGui.GetClipboardText())),
                     "Import profile from clipboard\n(hold shift to confirm)"))
             .ProfileText("Older exports can be imported in the overlay tabs.");
+        return builder.Build();
     }
 
     internal static NodeBuilder ProfileText(this NodeBuilder builder, string label, out TextNode node) =>
-        builder.Text(label, out node, text => text.FontSize = 14);
+        builder.Text(label, out node, text => text.FontSize = TextStyles.Defaults.FontSize);
 
     internal static NodeBuilder ProfileText(this NodeBuilder builder, string label) =>
         builder.ProfileText(label, out _);
-
-    internal static void ProfileError(this NodeBuilder builder, string error) {
-        builder.ProfileText(error, out var text);
-        text.Height = 80;
-        builder.Build().UpdateLayout();
-    }
-
-    private static NodeBuilder ProfileRow(this NodeBuilder builder, Action<NodeBuilder> build) =>
-        builder.ControlRow(28, build, spacing: 6);
 
     private static NodeBuilder ProfileButton(this NodeBuilder builder, string label, float width, Action onClick, string? tooltip = null) =>
         builder.TextButton(label, onClick, button => {
@@ -95,7 +100,17 @@ internal static class ProfileSettings {
             }
         });
 
-    private static void ProfileCombo(IDropDownNode<string> combo) {
+    internal static NodeBuilder ProfileNameInput(this NodeBuilder builder, out TextInputNode name, float? width = null) {
+        builder.InputText(static _ => { }, out name);
+        name.MaxCharacters = 64;
+        name.TextLimitsNode.Scale = Vector2.Zero;
+        if (width.HasValue) {
+            name.Width = width.Value;
+        }
+        return builder;
+    }
+
+    private static void ProfileCombo<T>(IDropDownNode<T> combo) {
         combo.Width = 260;
         combo.Y = 2;
         combo.MaxListOptions = 8;

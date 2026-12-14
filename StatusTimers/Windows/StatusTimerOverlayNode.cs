@@ -1,6 +1,9 @@
+using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Component.GUI;
 using KamiToolKit.Core.Enums;
 using KamiToolKit.Core.Primitives;
 using KamiToolKit.UI.Nodes;
+using KamiToolKit.UI.Nodes.Components;
 using KamiToolKit.UI.Overlays.UiOverlay;
 using Newtonsoft.Json;
 using StatusTimers.Config;
@@ -36,7 +39,8 @@ public class StatusTimerOverlayNode<TKey> : OverlayNode where TKey : notnull {
 
     private bool _isInitialized;
     private bool _isDisposed;
-    private bool _isLocked = true;
+    private TextButtonNode? _lockButton;
+    private Vector2 _editSize;
     private bool _suppressConfigEvents;
 
     private Func<IReadOnlyList<StatusInfo>>? _statusProvider;
@@ -51,21 +55,10 @@ public class StatusTimerOverlayNode<TKey> : OverlayNode where TKey : notnull {
 
     public Vector2 CalculatedOverlaySize { get; private set; }
 
-    public bool IsLocked {
-        get => _isLocked;
-        set => _isLocked = value;
-    }
-
-    public bool IsPreviewEnabled {
-        get;
-        set {
-            if (field == value) {
-                return;
-            }
-
-            field = value;
-        }
-    }
+    public bool IsLocked { get; set; } = true;
+    internal bool IsPlacing { get; set; }
+    internal PreviewMode Preview { get; set; }
+    internal Action? RefreshSamples { get; set; }
 
     public StatusTimerOverlayNode(NodeKind nodeKind) {
         _nodeKind = nodeKind;
@@ -84,7 +77,14 @@ public class StatusTimerOverlayNode<TKey> : OverlayNode where TKey : notnull {
         };
         _statusContainer.AttachNode(_rootContainer);
 
-        OnMoveComplete = _ => SaveConfig();
+        OnMoveComplete = _ => {
+            if (IsLocked) {
+                Position = OverlayConfig.Position;
+            }
+            else if (!IsPlacing) {
+                OverlayConfig.Position = Position;
+            }
+        };
     }
 
     public void Initialize() {
@@ -106,9 +106,7 @@ public class StatusTimerOverlayNode<TKey> : OverlayNode where TKey : notnull {
 
     protected override void OnUpdate() {
         Initialize();
-        if (EnableMoving == _isLocked) {
-            EnableMoving = !_isLocked;
-        }
+        UpdateMoveFrame();
 
         if (_statusProvider != null) {
             UpdateStatuses(_statusProvider());
@@ -116,6 +114,81 @@ public class StatusTimerOverlayNode<TKey> : OverlayNode where TKey : notnull {
         else {
             _statusContainer.UpdateLayout();
         }
+    }
+
+    private unsafe void UpdateMoveFrame() {
+        if (IsLocked && !EnableMoving) {
+            return;
+        }
+        var canMove = !IsLocked && IsVisible && OverlayConfig.Enabled && (NodeFlags & NodeFlags.Visible) != 0;
+        if (EnableMoving && (!canMove || Size != _editSize)) {
+            // KTK clears its drag state on mouse-up, before we detach the edit frame.
+            var input = UIInputData.Instance();
+            if (input != null && input->CursorInputs.MouseButtonHeldFlags != 0) {
+                return;
+            }
+            EnableMoving = false;
+        }
+        else if (canMove && !EnableMoving) {
+            _editSize = Size;
+            EnableMoving = true;
+        }
+
+        var stage = AtkStage.Instance();
+        if (!EnableMoving || stage == null ||
+            !TryGetLockPosition(ScreenPosition, Size, Scale.X, (Vector2)stage->ScreenSize, out var position)) {
+            _lockButton?.IsVisible = false;
+            return;
+        }
+
+        if (_lockButton == null) {
+            _lockButton = new TextButtonNode {
+                String = $"Lock {_nodeKind}",
+                Size = LockSize,
+                OnClick = () => IsLocked = true
+            };
+            _lockButton.AttachNode(this);
+        }
+        if (_lockButton.Position != position) {
+            _lockButton.Position = position;
+        }
+        _lockButton.IsVisible = true;
+    }
+
+    private static readonly Vector2 LockSize = new(128, 24);
+
+    internal static bool TryGetLockPosition(Vector2 origin, Vector2 size, float scale, Vector2 screen, out Vector2 position) {
+        position = default;
+        if (!float.IsFinite(scale) || scale <= 0) {
+            return false;
+        }
+
+        const float gap = 20;
+        var min = -origin / scale;
+        var max = (screen - origin) / scale - LockSize;
+        if (min.X > max.X || min.Y > max.Y) {
+            return false;
+        }
+        var x = Math.Clamp(size.X - LockSize.X, min.X, max.X);
+        var y = Math.Clamp(0, min.Y, max.Y);
+        var above = -gap - LockSize.Y;
+        var left = -gap - LockSize.X;
+        if (above >= min.Y && above <= max.Y) {
+            position = new Vector2(x, above);
+        }
+        else if (size.Y + gap >= min.Y && size.Y + gap <= max.Y) {
+            position = new Vector2(x, size.Y + gap);
+        }
+        else if (left >= min.X && left <= max.X) {
+            position = new Vector2(left, y);
+        }
+        else if (size.X + gap >= min.X && size.X + gap <= max.X) {
+            position = new Vector2(size.X + gap, y);
+        }
+        else {
+            return false;
+        }
+        return true;
     }
 
     public void SetNodeActionHandler(StatusTimerNode<TKey>.StatusNodeActionHandler? handler) {
@@ -382,7 +455,8 @@ public class StatusTimerOverlayNode<TKey> : OverlayNode where TKey : notnull {
         OverlayConfig = config;
         OverlayConfig.OnPropertyChanged += HandleConfigPropertyChanged;
         OverlayConfigRegistry.Register(_nodeKind, OverlayConfig);
-        IsPreviewEnabled = false;
+        Preview = PreviewMode.Live;
+        IsPlacing = false;
         IsLocked = true;
         ApplyLayoutSettings();
         ApplySortSettings();
@@ -400,6 +474,7 @@ public class StatusTimerOverlayNode<TKey> : OverlayNode where TKey : notnull {
         OverlayConfig.OnPropertyChanged -= HandleConfigPropertyChanged;
         SetNodeActionHandler(null);
         _statusProvider = null;
+        RefreshSamples = null;
 
         base.Dispose(isNativeDestructor);
 

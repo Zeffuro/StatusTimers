@@ -65,11 +65,8 @@ public class ColorPickerAddon : NativeAddon {
             .AddNode(picker)
             .Combo(CommonUIColor.CommonColors.Keys.ToList(),
                 name => picker.SetColor(CommonUIColor.CommonColors[name]),
-                name => name, out _palette, dropdown => {
-                    dropdown.Height = 26;
-                    dropdown.MaxListOptions = 8;
-                })
-            .Spacer(6)
+                name => name, out _palette, dropdown => dropdown.MaxListOptions = 8)
+            .Spacer(8)
             .Separator()
             .Spacer(6)
             .RatioSplit([0.3f, 0.05f, 0.3f, 0.05f, 0.3f], split => split.ShowSeparators = false,

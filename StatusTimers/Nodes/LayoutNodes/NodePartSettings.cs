@@ -41,7 +41,7 @@ internal static class NodePartSettings {
         { (int)AlignmentType.BottomRight, "Bottom Right" }
     };
 
-    private static readonly Dictionary<ProgressBarType, string> BarTypes = new() {
+    internal static readonly Dictionary<ProgressBarType, string> BarTypes = new() {
         { ProgressBarType.CastLegacy, "Cast (Legacy)" },
         { ProgressBarType.Cast, "Cast" },
         { ProgressBarType.EnemyCast, "Enemy Cast" },
@@ -71,16 +71,15 @@ internal static class NodePartSettings {
         { ProgressBarSizing.PreserveEnds, "Preserve ends" }
     };
 
-    public static NodeBuilder BuildNodePart(this NodeBuilder builder, string label,
+    public static void BuildNodePart(this NodeBuilder builder, string label,
         StatusTimerOverlayConfig.NodePartConfig part, StatusTimerOverlayConfig.NodePartConfig defaults,
-        OverlayManager manager, Action changed, Action<Action> reflow, Action? onVisibilityChanged = null) {
+        OverlayManager manager, Action changed, Action<Action> reflow, Action<NodeBuilder>? extra = null) {
         VerticalListNode? settings = null;
         builder
             .SettingCheckbox($"Show {label}", part.IsVisible, visible => reflow(() => {
                 part.IsVisible = visible;
                 settings?.IsVisible = visible;
                 changed();
-                onVisibilityChanged?.Invoke();
             }))
             .Indent(list => {
                 if (part.BackgroundEnabled is { } background) {
@@ -106,33 +105,33 @@ internal static class NodePartSettings {
                         "Height", (int)anchor.Height, value => { anchor.Height = value; changed(); }, allowNegative: false)
                     .ChoiceRow("Anchor", Anchors, anchor.AnchorTo, value => { anchor.AnchorTo = value; changed(); })
                     .BuildAlignment(anchor, manager, changed);
+                extra?.Invoke(list);
             }, out settings);
         settings.IsVisible = part.IsVisible;
-        return builder;
     }
 
-    public static NodeBuilder BuildTimerFormat(this NodeBuilder builder, StatusTimerOverlayConfig config, out VerticalListNode row) {
+    public static void BuildTimerFormat(this NodeBuilder builder, StatusTimerOverlayConfig config) {
         var formats = TimerFormats.Formats;
         var selected = formats.FirstOrDefault(pair => pair.Value == config.TimerFormat).Key ?? formats.Keys.First();
-        TextInputNode? input = null;
-        builder.Indent(content => content.SettingRow("Timer Format", control => control
-            .ControlRow(32, fields => fields
-                .Combo(formats.Keys.ToList(), selected, key => {
-                    config.TimerFormat = formats[key];
-                    input?.String = config.TimerFormat;
-                }, key => key, dropdown => {
+        builder.SettingRow("Timer Format", control => control.ControlRow(BuildFields, 32), height: 32);
+
+        void BuildFields(NodeBuilder fields) {
+            TextInputNode input = null!;
+            fields
+                .Combo(formats.Keys.ToList(), selected, SelectFormat, key => key, dropdown => {
                     dropdown.Width = 240;
-                    dropdown.Height = 28;
-                    dropdown.Y = 2;
+                    dropdown.Y = 4;
                     dropdown.LayoutFill = LayoutFill.Disabled;
                 })
-                .Spacer(6)
-                .InputText(value => config.TimerFormat = value.ToString(), out input, config.TimerFormat, field => {
-                    field.Width = 180;
-                    field.Height = 32;
-                })), height: 32), out row);
-        row.IsVisible = config.Timer.IsVisible;
-        return builder;
+                .InputText(value => config.TimerFormat = value.ToString(), out input, config.TimerFormat,
+                    field => field.Size = new Vector2(180, 32));
+
+            void SelectFormat(string key) {
+                var format = formats[key];
+                input.SetValueSilent(format);
+                config.TimerFormat = format;
+            }
+        }
     }
 
     private static void BuildTextSettings(NodeBuilder builder, TextStyle text, TextStyle? defaults,
@@ -149,7 +148,7 @@ internal static class NodePartSettings {
 
     private static void BuildBarSettings(NodeBuilder builder, BarStyle bar, BarStyle? defaults,
         OverlayManager manager, Action changed, Action<Action> reflow) {
-        RatioSplitNode? sizing = null;
+        HorizontalListNode? sizing = null;
         CheckboxNode? showBorder = null;
         RatioSplitNode? borderColor = null;
         RatioSplitNode? backgroundColor = null;
@@ -189,13 +188,14 @@ internal static class NodePartSettings {
     private static NodeBuilder BuildAlignment(this NodeBuilder builder, StatusTimerOverlayConfig.StatusNodeAnchorConfig anchor,
         OverlayManager manager, Action changed) {
         TextButtonNode button = null!;
-        return builder.SettingRow("Alignment", control => control.ControlRow(SettingsBuilderExtensions.RowHeight, row => row
-            .TextButton(AlignmentPickerAddon.Describe(anchor.Alignment), () =>
-                manager.AlignmentPickerInstance?.Show(anchor.Alignment, value => {
-                    anchor.Alignment = value;
-                    button.String = AlignmentPickerAddon.Describe(value);
-                    changed();
-                }), out button, node => node.Width = 240)));
+        return builder.FixedSettingRow("Alignment", control => control
+            .TextButton(AlignmentPickerAddon.Describe(anchor.Alignment), OpenPicker, out button, node => node.Width = 240), out _);
+
+        void OpenPicker() => manager.AlignmentPickerInstance?.Show(anchor.Alignment, value => {
+            anchor.Alignment = value;
+            button.String = AlignmentPickerAddon.Describe(value);
+            changed();
+        });
     }
 
     private static NodeBuilder ColorSetting(this NodeBuilder builder, string label, Vector4 value, Vector4 defaultColor,
@@ -208,6 +208,7 @@ internal static class NodePartSettings {
             Size = new Vector2(28),
             Color = value,
         };
+        builder.FixedSettingRow(label, column => column.AddNode(preview), out row, height: 28);
         preview.OnClick = () => _ = GlobalServices.Framework.RunOnTick(() => {
             if (!preview.IsNodeDisposed) {
                 manager.ColorPickerInstance?.Show(preview.Color, defaultColor, color => {
@@ -219,6 +220,6 @@ internal static class NodePartSettings {
             }
         }, delayTicks: 3);
 
-        return builder.SettingRow(label, preview, out row, height: 28);
+        return builder;
     }
 }

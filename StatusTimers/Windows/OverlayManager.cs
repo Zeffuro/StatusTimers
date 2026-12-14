@@ -10,6 +10,7 @@ using StatusTimers.Services;
 using StatusTimers.StatusSources;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Threading;
@@ -21,20 +22,24 @@ namespace StatusTimers.Windows;
 public class OverlayManager : IAsyncDisposable {
     private static readonly TimeSpan FrameworkSetupTimeout = TimeSpan.FromSeconds(15);
 
+    private readonly Dictionary<NodeKind, StatusTimerOverlayNode<StatusKey>> _overlays = [];
+    private readonly StatusNodeActionService _statusActionService = new();
+    private readonly ProfileSwitchService _profileSwitcher = new();
+    private ProfileRepository? _profileRepository;
+    private ProfileStore? _profiles;
+    private DateTime? _profileSaveAt;
     private bool _isDisposed;
     private ConfigurationWindow? _configurationWindow;
-    private StatusTimerOverlayNode<StatusKey>? _playerCombinedOverlay;
-    private StatusTimerOverlayNode<StatusKey>? _enemyMultiDoTOverlay;
-    private StatusTimerOverlayNode<StatusKey>? _playerBuffsOverlay;
-    private StatusTimerOverlayNode<StatusKey>? _playerDebuffsOverlay;
-    private StatusNodeActionService? _statusActionService;
+    private SetupWizardAddon? _setupWizard;
+    private OverlayPlacementAddon? _placement;
     private ColorPickerAddon? _colorPickerAddon;
     private AlignmentPickerAddon? _alignmentPickerAddon;
 
-    public StatusTimerOverlayNode<StatusKey>? PlayerCombinedOverlayInstance => _playerCombinedOverlay;
-    public StatusTimerOverlayNode<StatusKey>? EnemyMultiDoTOverlayInstance => _enemyMultiDoTOverlay;
-    public StatusTimerOverlayNode<StatusKey>? PlayerBuffsOverlayInstance => _playerBuffsOverlay;
-    public StatusTimerOverlayNode<StatusKey>? PlayerDebuffsOverlayInstance => _playerDebuffsOverlay;
+    internal bool SetupPending { get; private set; }
+    public StatusTimerOverlayNode<StatusKey>? PlayerCombinedOverlayInstance => GetOverlay(NodeKind.Combined);
+    public StatusTimerOverlayNode<StatusKey>? EnemyMultiDoTOverlayInstance => GetOverlay(NodeKind.MultiDoT);
+    public StatusTimerOverlayNode<StatusKey>? PlayerBuffsOverlayInstance => GetOverlay(NodeKind.Buffs);
+    public StatusTimerOverlayNode<StatusKey>? PlayerDebuffsOverlayInstance => GetOverlay(NodeKind.Debuffs);
     public ColorPickerAddon? ColorPickerInstance => _colorPickerAddon;
     internal AlignmentPickerAddon? AlignmentPickerInstance => _alignmentPickerAddon;
 
@@ -70,66 +75,62 @@ public class OverlayManager : IAsyncDisposable {
             Title = "StatusTimers Configuration",
             Size = new Vector2(800, 600)
         };
+        _setupWizard = new SetupWizardAddon(this) {
+            InternalName = "StatusTimersSetup",
+            Title = "StatusTimers Setup",
+            Size = new Vector2(560, 680),
+            RememberClosePosition = false
+        };
+        _placement = new OverlayPlacementAddon(this) {
+            InternalName = "StatusTimersPlacement",
+            Title = "Move overlays",
+            Size = new Vector2(448, 142),
+            RememberClosePosition = false
+        };
     }
 
     private async ValueTask DetachAndDisposeAllAsync() {
         var colorPickerAddon = _colorPickerAddon;
         var alignmentPickerAddon = _alignmentPickerAddon;
         var configurationWindow = _configurationWindow;
+        var setupWizard = _setupWizard;
+        var placement = _placement;
 
         _colorPickerAddon = null;
         _alignmentPickerAddon = null;
         _configurationWindow = null;
+        _setupWizard = null;
+        _placement = null;
 
         await GlobalServices.Framework.RunSafely(() => {
             colorPickerAddon?.CloseSilently();
             alignmentPickerAddon?.Cancel();
+            placement?.Cancel();
+            configurationWindow?.StopPreview();
 
-            if (_playerCombinedOverlay != null) {
-                GlobalServices.OverlayController.RemoveNode(_playerCombinedOverlay);
-                _playerCombinedOverlay = null;
+            foreach (var overlay in _overlays.Values) {
+                GlobalServices.OverlayController.RemoveNode(overlay);
             }
-
-            if (_enemyMultiDoTOverlay != null) {
-                GlobalServices.OverlayController.RemoveNode(_enemyMultiDoTOverlay);
-                _enemyMultiDoTOverlay = null;
-            }
-
-            if (_playerBuffsOverlay != null) {
-                GlobalServices.OverlayController.RemoveNode(_playerBuffsOverlay);
-                _playerBuffsOverlay = null;
-            }
-
-            if (_playerDebuffsOverlay != null) {
-                GlobalServices.OverlayController.RemoveNode(_playerDebuffsOverlay);
-                _playerDebuffsOverlay = null;
-            }
+            _overlays.Clear();
         });
 
-
         await Task.WhenAll(
-            DisposeAddonAsync(configurationWindow).AsTask(),
-            DisposeAddonAsync(colorPickerAddon).AsTask(),
-            DisposeAddonAsync(alignmentPickerAddon).AsTask());
+            DisposeAddonAsync(placement),
+            DisposeAddonAsync(setupWizard),
+            DisposeAddonAsync(configurationWindow),
+            DisposeAddonAsync(colorPickerAddon),
+            DisposeAddonAsync(alignmentPickerAddon));
     }
 
-    private static async ValueTask DisposeAddonAsync(IAsyncDisposable? addon) {
-        if (addon == null) {
-            return;
-        }
-
-        await Task.Run(async () => await addon.DisposeAsync());
-    }
+    private static Task DisposeAddonAsync(IAsyncDisposable? addon) =>
+        addon == null ? Task.CompletedTask : Task.Run(async () => await addon.DisposeAsync());
 
     private void CreateAndAttachOverlays() {
-        _playerCombinedOverlay = new StatusTimerOverlayNode<StatusKey>(NodeKind.Combined);
-        _enemyMultiDoTOverlay = new StatusTimerOverlayNode<StatusKey>(NodeKind.MultiDoT);
-        _playerBuffsOverlay = new StatusTimerOverlayNode<StatusKey>(NodeKind.Buffs);
-        _playerDebuffsOverlay = new StatusTimerOverlayNode<StatusKey>(NodeKind.Debuffs);
-        _statusActionService = new StatusNodeActionService();
-
         foreach (var kind in Enum.GetValues<NodeKind>()) {
-            var overlay = GetOverlay(kind)!;
+            _overlays.Add(kind, new StatusTimerOverlayNode<StatusKey>(kind));
+        }
+
+        foreach (var (kind, overlay) in _overlays) {
             overlay.Initialize();
             IStatusSource<StatusKey> source = kind switch {
                 NodeKind.MultiDoT => new EnemyMultiDoTSource(),
@@ -137,45 +138,66 @@ public class OverlayManager : IAsyncDisposable {
                 NodeKind.Debuffs => new StatusCategoryFilteredSource<StatusKey>(new PlayerCombinedStatusesSource(), StatusCategory.Debuff),
                 _ => new PlayerCombinedStatusesSource()
             };
-            var dataSource = new StatusDataSourceManager<StatusKey>(source, kind,
-                () => overlay.IsPreviewEnabled,
-                () => overlay.OverlayConfig.ShowPermaIcons,
-                () => overlay.OverlayConfig.MaxStatuses);
-            overlay.SetStatusProvider(() => dataSource.FetchAndProcessStatuses(overlay.OverlayConfig));
-            overlay.SetNodeActionHandler(_statusActionService.Handle);
+            var dataSource = new StatusDataSourceManager<StatusKey>(source, kind);
+            overlay.RefreshSamples = dataSource.RefreshSamples;
+            overlay.SetStatusProvider(() => dataSource.FetchAndProcessStatuses(overlay.OverlayConfig, overlay.Preview));
+            overlay.SetNodeActionHandler((id, actor, nodeKind, dismiss, target) => {
+                if (overlay.Preview == PreviewMode.Live) {
+                    _statusActionService.Handle(id, actor, nodeKind, dismiss, target);
+                }
+            });
             overlay.OverlayConfig.OnPropertyChanged += OnOverlayConfigChanged;
             GlobalServices.OverlayController.AddNode(overlay);
         }
         InitializeProfiles();
     }
 
-    public void ToggleConfig() {
-        if (_isDisposed) {
-            return;
-        }
-
+    internal void OpenSetup() {
         GlobalServices.Framework.RunOnFrameworkThread(() => {
-            if (_isDisposed) {
+            if (_isDisposed || _setupWizard == null || _setupWizard.IsOpen) {
                 return;
             }
-
-            CloseEditors();
-            _configurationWindow?.ToggleWindow();
+            if (!ProfilesAvailable) {
+                OpenConfig();
+                return;
+            }
+            _placement?.Cancel();
+            _configurationWindow?.CloseForSetup();
+            _setupWizard.Open();
         });
     }
 
-    public void OpenConfig() {
-        if (_isDisposed) {
-            return;
+    internal void OnSetupShown() {
+        if (SetupPending) {
+            SetupPending = false;
+            _profileSaveAt = DateTime.UtcNow;
         }
+    }
 
+    internal void CloseSetup() {
+        _setupWizard?.Close();
+        _placement?.Cancel();
+        _configurationWindow?.StopPreview();
+    }
+
+    public void ToggleConfig() => ShowConfig(toggle: true);
+
+    public void OpenConfig() => ShowConfig(toggle: false);
+
+    private void ShowConfig(bool toggle) {
         GlobalServices.Framework.RunOnFrameworkThread(() => {
             if (_isDisposed) {
                 return;
             }
 
+            CloseSetup();
             CloseEditors();
-            _configurationWindow?.Open();
+            if (toggle) {
+                _configurationWindow?.ToggleWindow();
+            }
+            else {
+                _configurationWindow?.Open();
+            }
         });
     }
 
@@ -184,27 +206,23 @@ public class OverlayManager : IAsyncDisposable {
         _alignmentPickerAddon?.Cancel();
     }
 
-    public StatusTimerOverlayNode<StatusKey>? GetOverlay(NodeKind kind) => kind switch {
-        NodeKind.Combined => _playerCombinedOverlay,
-        NodeKind.MultiDoT => _enemyMultiDoTOverlay,
-        NodeKind.Buffs => _playerBuffsOverlay,
-        NodeKind.Debuffs => _playerDebuffsOverlay,
-        _ => throw new ArgumentOutOfRangeException(nameof(kind))
-    };
+    public StatusTimerOverlayNode<StatusKey>? GetOverlay(NodeKind kind) =>
+        Enum.IsDefined(kind) ? _overlays.GetValueOrDefault(kind) : throw new ArgumentOutOfRangeException(nameof(kind));
 
-    public OverlaySetup CaptureSetup() => new() {
-        Overlays = Enum.GetValues<NodeKind>().ToDictionary(kind => kind,
-            kind => ConfigTransfer.CloneOverlay(kind, GetOverlay(kind)!.OverlayConfig))
-    };
+    public OverlaySetup CaptureSetup() => ConfigTransfer.CloneSetup(CurrentSetup());
 
-    private string CaptureProfileSnapshot() => ConfigTransfer.ExportSetup(new OverlaySetup {
-        Overlays = Enum.GetValues<NodeKind>().ToDictionary(kind => kind, kind => GetOverlay(kind)!.OverlayConfig)
-    });
+    private string CaptureProfileSnapshot() => ConfigTransfer.ExportSetup(CurrentSetup());
+
+    internal OverlaySetup CurrentSetup() => new() {
+        Overlays = _overlays.ToDictionary(pair => pair.Key, pair => pair.Value.OverlayConfig)
+    };
 
     private void ReplaceSetup(OverlaySetup setup) {
-        var current = Enum.GetValues<NodeKind>().ToDictionary(kind => kind,
-            kind => (Overlay: GetOverlay(kind)!, Config: GetOverlay(kind)!.OverlayConfig,
-                Preview: GetOverlay(kind)!.IsPreviewEnabled, Locked: GetOverlay(kind)!.IsLocked));
+        _placement?.Cancel();
+        var current = _overlays.ToDictionary(pair => pair.Key, pair => {
+            var overlay = pair.Value;
+            return (Overlay: overlay, Config: overlay.OverlayConfig, overlay.Preview, Locked: overlay.IsLocked);
+        });
         _configurationWindow?.ClosePopups();
         try {
             foreach (var (kind, previous) in current) {
@@ -218,15 +236,15 @@ public class OverlayManager : IAsyncDisposable {
                 previous.Overlay.OverlayConfig.OnPropertyChanged -= OnOverlayConfigChanged;
                 previous.Overlay.ReplaceConfiguration(previous.Config);
                 previous.Config.OnPropertyChanged += OnOverlayConfigChanged;
-                previous.Overlay.IsPreviewEnabled = previous.Preview;
+                previous.Overlay.Preview = previous.Preview;
                 previous.Overlay.IsLocked = previous.Locked;
             }
             throw;
         }
+        _configurationWindow?.StopPreview();
         foreach (var previous in current.Values) {
             previous.Overlay.SaveConfiguration();
         }
-        _configurationWindow?.RequestRebuild();
     }
 
     private static void FitSetupToScreen(OverlaySetup setup) {
@@ -241,11 +259,9 @@ public class OverlayManager : IAsyncDisposable {
             return;
         }
 
-        var screen = new Vector2(stage->ScreenSize.Width, stage->ScreenSize.Height);
+        var screen = (Vector2)stage->ScreenSize;
         var size = OverlayLayoutHelper.CalculateOverlaySize(config) * (config.ScaleInt * 0.01f);
-        config.Position = new Vector2(
-            Math.Clamp(config.Position.X, 0, Math.Max(0, screen.X - size.X)),
-            Math.Clamp(config.Position.Y, 0, Math.Max(0, screen.Y - size.Y)));
+        config.Position = Vector2.Clamp(config.Position, Vector2.Zero, Vector2.Max(Vector2.Zero, screen - size));
     }
 
     public string ImportOverlay(NodeKind kind, string input) {
@@ -268,11 +284,6 @@ public class OverlayManager : IAsyncDisposable {
 
     public string ExportOverlay(NodeKind kind) => ConfigTransfer.ExportOverlay(kind, GetOverlay(kind)!.OverlayConfig);
 
-    private ProfileRepository? _profileRepository;
-    private ProfileStore? _profiles;
-    private DateTime? _profileSaveAt;
-    private readonly ProfileSwitchService _profileSwitcher = new();
-
     public string ActiveProfile => _profiles?.ActiveProfile ?? "Unavailable";
     public string ProfileError { get; private set; } = string.Empty;
     public bool ProfilesAvailable => _profiles != null;
@@ -283,7 +294,9 @@ public class OverlayManager : IAsyncDisposable {
     public string? GetHudLayoutProfile(uint layout) => _profiles?.HudLayoutProfiles.GetValueOrDefault(layout);
 
     private void InitializeProfiles() {
-        _profileRepository = new ProfileRepository(GlobalServices.PluginInterface.GetPluginConfigDirectory());
+        var directory = GlobalServices.PluginInterface.GetPluginConfigDirectory();
+        _profileRepository = new ProfileRepository(directory);
+        SetupPending = false;
         try {
             if (_profileRepository.Exists) {
                 var store = _profileRepository.Load();
@@ -294,7 +307,10 @@ public class OverlayManager : IAsyncDisposable {
             else {
                 var store = new ProfileStore();
                 store.Profiles.Add(store.ActiveProfile, CaptureProfileSnapshot());
-                _profileRepository.Save(store);
+                SetupPending = !Enum.GetValues<NodeKind>().Any(kind => File.Exists(Path.Combine(directory, $"{kind}.json")));
+                if (!SetupPending) {
+                    _profileRepository.Save(store);
+                }
                 _profiles = store;
             }
         }
@@ -475,56 +491,30 @@ public class OverlayManager : IAsyncDisposable {
     public string ApplyPreset(string id) {
         var preset = BuiltInPresetCatalog.All.FirstOrDefault(item => item.Id == id)
             ?? throw new ArgumentException("Unknown preset.");
-        var current = CaptureSetup();
-        var setup = BuiltInPresetCatalog.Create(id, current);
-        PlaceNewPresetOverlays(current, setup);
+        return CreateProfile(BuiltInPresetCatalog.Create(id, CurrentSetup()), preset.Name);
+    }
+
+    internal string CreateProfile(OverlaySetup setup, string defaultName, string? profileName = null) {
+        PlaceNewPresetOverlays(setup);
         var next = CaptureCurrentProfile();
-        var name = UniqueProfileName(next, preset.Name);
+        var name = string.IsNullOrWhiteSpace(profileName)
+            ? UniqueProfileName(next, defaultName)
+            : ProfileRepository.ValidateName(profileName);
+        if (next.Profiles.ContainsKey(name)) {
+            throw new ArgumentException("A profile with this name already exists.");
+        }
         next.Profiles.Add(name, ConfigTransfer.ExportSetup(setup));
         next.ActiveProfile = name;
         CommitProfileChange(next, setup);
-        foreach (var kind in Enum.GetValues<NodeKind>()) {
-            var overlay = GetOverlay(kind)!;
-            if (!overlay.OverlayConfig.Enabled) {
-                continue;
-            }
-
-            overlay.IsPreviewEnabled = true;
-            overlay.IsLocked = false;
-        }
-        return $"Profile '{name}' created.";
+        _configurationWindow?.CloseForSetup();
+        return _placement?.TryOpen() == true
+            ? $"Profile '{name}' created."
+            : $"Profile '{name}' created. Open /statustimers to adjust placement.";
     }
 
-    private static unsafe void PlaceNewPresetOverlays(OverlaySetup current, OverlaySetup setup) {
-        const float spacing = 24;
-        var overlays = new[] { NodeKind.Combined, NodeKind.Buffs, NodeKind.Debuffs, NodeKind.MultiDoT }
-            .Select(kind => setup.Overlays[kind])
-            .Where(config => config.Enabled)
-            .Select(config => (Config: config, Size: OverlayLayoutHelper.CalculateOverlaySize(config) * (config.ScaleInt * 0.01f)))
-            .ToArray();
-        if (overlays.Length == 0) {
-            return;
-        }
-
-        var origin = current.Overlays[NodeKind.Combined].Position;
-        if (origin == Vector2.Zero) {
-            origin = new Vector2(40, 100);
-        }
-
+    private static unsafe void PlaceNewPresetOverlays(OverlaySetup setup) {
         var stage = AtkStage.Instance();
-        if (stage != null) {
-            var width = overlays.Sum(overlay => overlay.Size.X) + spacing * (overlays.Length - 1);
-            var height = overlays.Max(overlay => overlay.Size.Y);
-            origin = new Vector2(
-                Math.Clamp(origin.X, 0, Math.Max(0, stage->ScreenSize.Width - width)),
-                Math.Clamp(origin.Y, 0, Math.Max(0, stage->ScreenSize.Height - height)));
-        }
-
-        var offset = 0f;
-        foreach (var overlay in overlays) {
-            overlay.Config.Position = origin + new Vector2(offset, 0);
-            offset += overlay.Size.X + spacing;
-        }
+        OverlayLayoutHelper.PlaceOverlays(setup, stage == null ? new Vector2(float.MaxValue) : (Vector2)stage->ScreenSize);
     }
 
     private static string UniqueProfileName(ProfileStore store, string prefix) {
@@ -561,33 +551,20 @@ public class OverlayManager : IAsyncDisposable {
     public string SetAutoSwitchJobs(bool enabled) {
         var next = CaptureCurrentProfile();
         next.AutoSwitchJobs = enabled;
-        CommitProfileChange(next, rebuild: false);
-        _profileSwitcher.RequestRefresh();
+        SaveAssignments(next);
         return enabled ? "Automatic job profile switching enabled." : "Automatic job profile switching disabled.";
     }
 
     public string AssignJobProfile(uint jobId, string? name) {
         var next = CaptureCurrentProfile();
-        if (name == null) {
-            next.JobProfiles.Remove(jobId);
-        }
-        else {
-            if (!next.Profiles.ContainsKey(name)) {
-                throw new ArgumentException("Select an existing profile.");
-            }
-
-            next.JobProfiles[jobId] = name;
-        }
-        CommitProfileChange(next, rebuild: false);
-        _profileSwitcher.RequestRefresh();
+        AssignProfile(next, next.JobProfiles, jobId, name);
         return name == null ? "Job profile assignment cleared." : $"Job assigned to '{name}'.";
     }
 
     public string SetAutoSwitchHudLayouts(bool enabled) {
         var next = CaptureCurrentProfile();
         next.AutoSwitchHudLayouts = enabled;
-        CommitProfileChange(next, rebuild: false);
-        _profileSwitcher.RequestRefresh();
+        SaveAssignments(next);
         return enabled ? "HUD layout profile switching enabled." : "HUD layout profile switching disabled.";
     }
 
@@ -595,19 +572,25 @@ public class OverlayManager : IAsyncDisposable {
         ArgumentOutOfRangeException.ThrowIfGreaterThan<uint>(layout, 3);
 
         var next = CaptureCurrentProfile();
-        if (name == null) {
-            next.HudLayoutProfiles.Remove(layout);
-        }
-        else {
-            if (!next.Profiles.ContainsKey(name)) {
-                throw new ArgumentException("Select an existing profile.");
-            }
-
-            next.HudLayoutProfiles[layout] = name;
-        }
-        CommitProfileChange(next, rebuild: false);
-        _profileSwitcher.RequestRefresh();
+        AssignProfile(next, next.HudLayoutProfiles, layout, name);
         return name == null ? "HUD layout assignment cleared." : $"HUD Layout {layout + 1} assigned to '{name}'.";
     }
 
+    private void AssignProfile(ProfileStore next, Dictionary<uint, string> assignments, uint id, string? name) {
+        if (name == null) {
+            assignments.Remove(id);
+        }
+        else if (next.Profiles.ContainsKey(name)) {
+            assignments[id] = name;
+        }
+        else {
+            throw new ArgumentException("Select an existing profile.");
+        }
+        SaveAssignments(next);
+    }
+
+    private void SaveAssignments(ProfileStore next) {
+        CommitProfileChange(next, rebuild: false);
+        _profileSwitcher.RequestRefresh();
+    }
 }

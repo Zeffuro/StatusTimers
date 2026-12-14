@@ -38,8 +38,8 @@ internal static class SortingSettings {
 
         void SortRow(NodeBuilder list, string label, SortCriterion criterion, Action<SortCriterion> setCriterion,
             SortOrder order, Action<SortOrder> setOrder) =>
-            list.SettingsRow([SettingsBuilderExtensions.LabelRatio, 0.38f, 0.01f, 0.35f], 28,
-                caption => caption.SettingLabel(label, 28),
+            list.SettingsRow([SettingsBuilderExtensions.LabelRatio, 0.38f, 0.01f, 0.35f],
+                caption => caption.SettingLabel(label),
                 field => field.Choice(criteria, criterion, setCriterion),
                 _ => { },
                 field => field.Choice(SortOrders, order, setOrder));

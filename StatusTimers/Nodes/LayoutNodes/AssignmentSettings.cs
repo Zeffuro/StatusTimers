@@ -1,6 +1,7 @@
 using KamiToolKit.Controls.Builders;
 using KamiToolKit.Core.Enums;
 using KamiToolKit.Core.Interfaces.Nodes;
+using KamiToolKit.Core.Primitives;
 using KamiToolKit.UI.Nodes;
 using KamiToolKit.UI.Nodes.Components;
 using KamiToolKit.UI.Nodes.Layout;
@@ -18,14 +19,9 @@ namespace StatusTimers.Nodes.LayoutNodes;
 
 internal static class AssignmentSettings {
     public static VerticalListNode Create(OverlayManager manager, Action onLayoutChanged) {
-        var builder = new NodeBuilder<VerticalListNode>();
+        var builder = ProfileSettings.CreatePage(manager, 8);
         var layout = builder.Build();
-        layout.Width = 600;
-        layout.ItemSpacing = 8;
-        layout.FitContents = true;
-        layout.LayoutFill = LayoutFill.Disabled;
         if (!manager.ProfilesAvailable) {
-            builder.ProfileError(manager.ProfileError);
             return layout;
         }
 
@@ -67,8 +63,7 @@ internal static class AssignmentSettings {
             return role;
         }));
 
-        builder.ProfileText($"Active profile: {manager.ActiveProfile}")
-            .AddNode(hudLayouts.Build())
+        builder.AddNode(hudLayouts.Build())
             .AddNode(jobProfiles.Build());
         return layout;
 
@@ -114,9 +109,9 @@ internal static class AssignmentSettings {
         checkbox.Width = 580;
     }
 
-    private static NodeBuilder<CollapsingHeaderNode> CreateSection(string title, float spacing, Action onToggled,
+    private static NodeBuilder<AssignmentSection> CreateSection(string title, float spacing, Action onToggled,
         float width = 600, float x = 0) {
-        var builder = new NodeBuilder<CollapsingHeaderNode>();
+        var builder = new NodeBuilder<AssignmentSection>();
         var section = builder.Build();
         section.String = title;
         section.Width = width;
@@ -125,6 +120,11 @@ internal static class AssignmentSettings {
         section.FirstItemSpacing = 4;
         section.OnCollapseToggled = _ => onToggled();
         return builder;
+    }
+
+    private sealed class AssignmentSection : CollapsingHeaderNode {
+        public override IEnumerable<NodeBase> NavigationChildren =>
+            IsCollapsed ? base.NavigationChildren.Take(1) : base.NavigationChildren;
     }
 
     private static int GetRole(ClassJob job) => job.Role switch {

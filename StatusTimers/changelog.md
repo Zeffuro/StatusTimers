@@ -1,3 +1,11 @@
+# 1.0.4.2
+- Added a setup wizard for new users. You can also use /statustimers setup to create another profile.
+- Reworked the config window and added arrows to cycle through dropdown options.
+- You can now preview, move and lock your overlays from the Preview button in the top right.
+- Moved the whitelist/blacklist to its own window.
+- Added 7 more progressbar styles and an option to keep the ends from stretching.
+- Updated KTK.
+
 # 1.0.4.1
 - Fixed an issue where DoTs would unintentionally stay on the screen.
 - Improve Enemy Letter handling.

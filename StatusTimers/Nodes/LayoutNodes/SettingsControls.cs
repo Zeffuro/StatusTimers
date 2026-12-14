@@ -1,6 +1,9 @@
+using FFXIVClientStructs.FFXIV.Component.GUI;
 using KamiToolKit.Controls.Builders;
 using KamiToolKit.Core.Enums;
+using KamiToolKit.Core.Interfaces;
 using KamiToolKit.Core.Interfaces.Nodes;
+using KamiToolKit.Core.Primitives;
 using KamiToolKit.UI.Nodes.Components;
 using KamiToolKit.UI.Nodes.Layout;
 using System;
@@ -13,7 +16,6 @@ namespace StatusTimers.Nodes.LayoutNodes;
 
 internal static class SettingsControls {
     private const float NumberRatio = 0.22f;
-    private const float ChoiceHeight = 28;
     private const float ArrowSize = 18;
     private const float ArrowGap = 4;
 
@@ -31,25 +33,19 @@ internal static class SettingsControls {
             }
         });
 
-    public static HorizontalListNode OverlayCheckbox(string label, bool value, Action<bool> set) {
-        var builder = new NodeBuilder<HorizontalListNode>();
-        var row = builder.Build();
-        row.Size = new Vector2(300, RowHeight);
-        row.X = 18;
-        row.LayoutFill = LayoutFill.Disabled;
-        builder.Checkbox(label, value, set, checkbox => {
-            checkbox.Width = 300;
-            checkbox.Height = 20;
+    public static NodeBuilder OverlayCheckbox(this NodeBuilder builder, string label, bool value, Action<bool> set) =>
+        builder.HorizontalList(row => row.Checkbox(label, value, set, checkbox => checkbox.Size = new Vector2(300, 20)), layout => {
+            layout.FitHeight = false;
+            layout.Size = new Vector2(300, RowHeight);
+            layout.LayoutFill = LayoutFill.Disabled;
         });
-        return row;
-    }
 
     public static NodeBuilder NumberField(this NodeBuilder builder, int value, Action<int> set, bool allowNegative = true) =>
         builder.NumberField(value, set, out _, allowNegative);
 
     public static NodeBuilder NumberField(this NodeBuilder builder, int value, Action<int> set, out NumericInputNode field,
         bool allowNegative = true) =>
-        builder.InputInt(value, allowNegative ? -99999 : 0, 99999, set, out field, input => input.Height = RowHeight);
+        builder.InputInt(value, allowNegative ? -99999 : 0, 99999, set, out field);
 
     public static NodeBuilder NumberRow(this NodeBuilder builder, string label, int value, Action<int> set) =>
         builder.SettingsRow([LabelRatio, NumberRatio, 1 - LabelRatio - NumberRatio],
@@ -67,39 +63,36 @@ internal static class SettingsControls {
             right => right.NumberField(secondValue, setSecond, allowNegative));
 
     public static NodeBuilder ChoiceRow<T>(this NodeBuilder builder, string label, IReadOnlyDictionary<T, string> labels,
-        T value, Action<T> select) where T : struct =>
+        T value, Action<T> select) where T : notnull =>
         builder.ChoiceRow(label, labels, value, select, out _);
 
     public static NodeBuilder ChoiceRow<T>(this NodeBuilder builder, string label, IReadOnlyDictionary<T, string> labels,
-        T value, Action<T> select, out RatioSplitNode row) where T : struct =>
-        builder.SettingRow(label, control => control.SteppedChoice(labels, value, select), out row, out _, ChoiceHeight);
+        T value, Action<T> select, out HorizontalListNode row) where T : notnull {
+        var content = new NodeBuilder<ChoiceLayout<T>>();
+        var layout = content.Build();
+        layout.Size = new Vector2(builder.Build().Width, RowHeight);
+        layout.LayoutFill = LayoutFill.Disabled;
+        layout.ItemSpacing = ArrowGap;
 
-    public static NodeBuilder Choice<T>(this NodeBuilder builder, IReadOnlyDictionary<T, string> labels,
-        T value, Action<T> select) where T : struct =>
-        builder.Combo(labels.Keys.ToList(), value, select,
-            item => labels.TryGetValue(item, out var label) ? label : item.ToString(),
-            dropdown => dropdown.Height = ChoiceHeight);
-
-    private static NodeBuilder SteppedChoice<T>(this NodeBuilder builder, IReadOnlyDictionary<T, string> labels,
-        T value, Action<T> select) where T : struct {
         DropDownNode<T> dropdown = null!;
-        return builder.ControlRow(ChoiceHeight, content => content
+        content
+            .SettingLabel(label, out var caption)
             .CircleButton(CircleButtonIcon.LeftArrow, () => Step(-1), arrow => ConfigureArrow(arrow, "Previous option"))
-            .Combo(labels.Keys.ToList(), value, select,
-                item => labels.TryGetValue(item, out var label) ? label : item.ToString(), out dropdown, combo => {
-                    combo.Height = ChoiceHeight;
-                    combo.MaxListOptions = 8;
-                })
-            .CircleButton(CircleButtonIcon.RightArrow, () => Step(1), arrow => ConfigureArrow(arrow, "Next option")),
-            spacing: ArrowGap, leadingSpace: -ArrowSize - ArrowGap);
+            .Choice(labels, value, select, out dropdown)
+            .CircleButton(CircleButtonIcon.RightArrow, () => Step(1), arrow => ConfigureArrow(arrow, "Next option"));
+        caption.TextFlags |= TextFlags.Ellipsis;
+        dropdown.LayoutFill = LayoutFill.Disabled;
+        dropdown.MaxListOptions = 8;
+        row = layout;
+        return builder.AddNode(row);
 
         void Step(int direction) {
             var choices = dropdown.Options;
-            if (!dropdown.IsEnabled || choices.Count < 2) {
+            if (!layout.IsVisible || !layout.ShowArrows || !dropdown.IsEnabled || choices.Count < 2) {
                 return;
             }
 
-            var index = choices.IndexOf(dropdown.SelectedOption);
+            var index = dropdown.SelectedOption is { } selected ? choices.IndexOf(selected) : -1;
             if (index < 0) {
                 index = direction > 0 ? choices.Count - 1 : 0;
             }
@@ -111,9 +104,56 @@ internal static class SettingsControls {
         }
     }
 
+    public static NodeBuilder Choice<T>(this NodeBuilder builder, IReadOnlyDictionary<T, string> labels,
+        T value, Action<T> select) where T : notnull =>
+        builder.Choice(labels, value, select, out _);
+
+    private static NodeBuilder Choice<T>(this NodeBuilder builder, IReadOnlyDictionary<T, string> labels,
+        T value, Action<T> select, out DropDownNode<T> dropdown) where T : notnull =>
+        builder.Combo(labels.Keys.ToList(), value, select,
+            item => labels.TryGetValue(item, out var label) ? label : item.ToString(), out dropdown);
+
     private static void ConfigureArrow(ICircleButtonNode arrow, string tooltip) {
         arrow.Size = new Vector2(ArrowSize);
-        arrow.Y = (ChoiceHeight - ArrowSize) / 2;
+        arrow.Y = (RowHeight - ArrowSize) / 2;
         arrow.TextTooltip = tooltip;
+    }
+
+    private sealed class ChoiceLayout<T> : HorizontalListNode where T : notnull {
+        private const float MaxWidth = 360;
+        private const float MinLabelWidth = 92;
+        private const float MinDropdownWidth = 96;
+
+        public bool ShowArrows { get; private set; }
+
+        public override IEnumerable<NodeBase> NavigationChildren => IsVisible ? Nodes.Where(node => node.IsVisible) : [];
+
+        protected override void OnUpdateSizes() {
+            if (Nodes is not [var label, var previous, DropDownNode<T> dropdown, var next]) {
+                return;
+            }
+
+            var controlX = MathF.Floor(Width * LabelRatio);
+            var available = Math.Min(MaxWidth, Width - controlX);
+            ShowArrows = dropdown.Options.Count > 1 && controlX >= MinLabelWidth + ArrowSize + 2 * ArrowGap
+                && available >= MinDropdownWidth + ArrowSize + ArrowGap;
+            previous.IsVisible = next.IsVisible = ShowArrows;
+
+            var arrowSpace = ShowArrows ? ArrowSize + ArrowGap : 0;
+            var labelWidth = Math.Max(0, controlX - ArrowGap - arrowSpace);
+            var dropdownWidth = available - arrowSpace;
+            if (label.Width != labelWidth) {
+                label.Width = labelWidth;
+            }
+            if (dropdown.Width != dropdownWidth) {
+                dropdown.Width = dropdownWidth;
+            }
+        }
+
+        protected override IEnumerable<INavigationTarget> GetNavigationTargets(NavigationEdge edge) =>
+            IsVisible && ShowArrows && edge is NavigationEdge.Top or NavigationEdge.Bottom &&
+            Nodes is [_, CircleButtonNode previous, INavigationTarget dropdown, CircleButtonNode next]
+                ? [dropdown, previous, next]
+                : base.GetNavigationTargets(edge);
     }
 }
